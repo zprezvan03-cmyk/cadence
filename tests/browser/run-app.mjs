@@ -377,6 +377,19 @@ await page.evaluateOnNewDocument(
         libraryEngine: "sqlite",
         codecs: {},
       }),
+      // The host's system-font scan (src-tauri/src/fonts.rs), stubbed: duplicates, mixed case and a
+      // stray preset name exercise the renderer-side merge, and the fallback families stay usable.
+      fonts: {
+        list: async () => [
+          { family: "Georgia", styles: ["Bold", "Regular"] },
+          { family: "georgia", styles: ["Italic"] },
+          { family: "Segoe UI", styles: ["Regular", "Semibold"] },
+          { family: "Noto Sans CJK JP", styles: ["Regular"] },
+          { family: "system", styles: ["Regular"] },
+          ...["Arial", "Helvetica Neue", "Verdana", "Tahoma", "Trebuchet MS", "Roboto", "Noto Sans", "Palatino Linotype", "Times New Roman"]
+            .map(family => ({ family, styles: ["Regular"] })),
+        ],
+      },
       library: {
         snapshot: async () => structuredClone(snapshot),
         addFolder: async () => ({ canceled: true }),
@@ -1190,10 +1203,21 @@ await page.waitForFunction(() => document.querySelectorAll("braccato-lyrics .bly
 /* ------------------------------------------------------- unified fullscreen */
 
 // Force a real pointer move after a layout change; moving to the same point does not wake
-// the hover-only controls. Click only after the target can actually receive input.
+// the hover-only controls. In fullscreen the chrome only answers a pointer that is on (or just
+// beside) the surface itself, so the wake lands on the bar's band — far from the top-right tabs —
+// before travelling to the target. Click only after the target can actually receive input.
 const wakeClick = async selector => {
   await page.waitForSelector(selector, { timeout: 9000 });
-  if (await page.$('.lyrics-view.is-fullscreen') && !selector.startsWith('.queue-panel')) await page.mouse.move(100, 180);
+  if (await page.$('.lyrics-view.is-fullscreen') && !selector.startsWith('.queue-panel')) {
+    const band = await page.evaluate(() => {
+      const bar = document.querySelector('.lyrics-view.is-fullscreen .lyrics-footer');
+      if (!bar) return null;
+      const rect = bar.getBoundingClientRect();
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    });
+    if (band) await page.mouse.move(band.x, band.y);
+    else await page.mouse.move(100, 180);
+  }
   const point = await page.$eval(selector, node => {
     const rect = node.getBoundingClientRect();
     return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
@@ -1242,13 +1266,16 @@ const fsParts = await page.evaluate(() => {
       has(".fs-player-center > .seek-row input.seek") &&
       !root.querySelector(".fs-controls-row > .transport") &&
       !root.querySelector(".fs-track"),
-    rightTools: has(".fs-controls-row > .player-right.fs-player-right > .volume-group") &&
+    // One playbar only: the bottom bar carries identity, transport, seek, volume, tools and the
+    // favourite. The old column under the artwork must not come back.
+    volume: has('[data-testid="fullscreen-volume"]') && has(".fs-player-right .volume-group [data-testid=\"fullscreen-volume\"]"),
+    favourite: has(".fs-player-track button.heart"),
+    noColumnControls: !document.querySelector('[data-testid="fullscreen-column-controls"], .fs-info-row'),
+    rightTools: has(".fs-controls-row > .player-right.fs-player-right > .player-tools") &&
       has(".fs-player-right button[aria-label='Queue']") &&
       has(".fs-player-right button[aria-label='Mini player']") &&
       !root.querySelector('[data-testid="open-now-playing"]'),
     seek: has(".seek-row input.seek"),
-    volume: has(".volume-group input.volume"),
-    favourite: has('button[aria-label="Add to favourites"], button[aria-label="Remove from favourites"]'),
     lyricsToggle: Boolean(document.querySelector('.fs-mode-tabs [data-testid="lyrics-mode-off"]')),
     queue: has('button[aria-label="Queue"]'),
     lyricsDock: Boolean(document.querySelector('[data-testid="lyrics-dock"]')),
@@ -1258,7 +1285,8 @@ const fsParts = await page.evaluate(() => {
 check(
   "fullscreen-audio-and-lyrics-controls",
   fsParts.present && fsParts.transport && fsParts.trackLeft && fsParts.transportCentre && fsParts.rightTools &&
-  fsParts.seek && fsParts.volume && fsParts.lyricsToggle && fsParts.queue && fsParts.lyricsDock && fsParts.playerBarHidden,
+  fsParts.seek && fsParts.volume && fsParts.favourite && fsParts.noColumnControls &&
+  fsParts.lyricsToggle && fsParts.queue && fsParts.lyricsDock && fsParts.playerBarHidden,
   JSON.stringify(fsParts)
 );
 const playCentre = await page.$eval('[data-testid="fullscreen-controls"] .play-button', node => {
@@ -1321,6 +1349,10 @@ const motionOf = async box => {
 const lyricsVisibility = () =>
   page.evaluate(() => ({
     bodyHidden: document.querySelector(".lyrics-body")?.classList.contains("is-hidden") ?? null,
+    hostVisibility: (() => {
+      const host = document.querySelector("braccato-lyrics");
+      return host ? getComputedStyle(host).visibility : null;
+    })(),
     visibility: document.querySelector("braccato-lyrics") ? getComputedStyle(document.querySelector("braccato-lyrics")).visibility : null,
     opacity: getComputedStyle(document.querySelector(".lyrics-body")).opacity,
     pressed: document.querySelector('[data-testid="lyrics-mode-on"]')?.getAttribute("aria-pressed") ?? null,
@@ -1338,7 +1370,7 @@ const hiddenState = await lyricsVisibility();
 const afterHide = await audioState();
 check(
   "lyrics-toggle-hides",
-  hiddenState.bodyHidden === true && hiddenState.visibility === "hidden" && hiddenState.opacity === "0" && hiddenState.pressed === "false" && hiddenState.stored === false,
+  hiddenState.bodyHidden === true && hiddenState.hostVisibility === "hidden" && hiddenState.opacity === "0" && hiddenState.pressed === "false" && hiddenState.stored === false,
   JSON.stringify(hiddenState)
 );
 check(
@@ -1387,12 +1419,23 @@ check(
 
 // The exit button is the top element at its centre, and a click leaves fullscreen. Fullscreen is entered
 // again afterwards, still with lyrics off, so the checks below run as before.
-const exitTarget = await page.evaluate(() => {
-  const node = document.querySelector(".lyrics-view .fs-exit");
-  const box = node.getBoundingClientRect();
-  const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-  return { x: box.left + box.width / 2, y: box.top + box.height / 2, hit: Boolean(hit && (hit === node || node.contains(hit))) };
+// The top-right actions are hidden until the pointer finds them, so travel to the exit first and read
+// the hit-test once the actions are up.
+const exitBox = await page.evaluate(() => {
+  const box = document.querySelector(".lyrics-view .fs-exit").getBoundingClientRect();
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
 });
+await page.mouse.move(exitBox.x, exitBox.y);
+await page.waitForFunction(() => {
+  const actions = document.querySelector(".fs-page-actions");
+  return Boolean(actions) && !actions.classList.contains("is-concealed");
+}, { timeout: 3000 }).catch(() => {});
+await wait(260);
+const exitTarget = await page.evaluate(point => {
+  const node = document.querySelector(".lyrics-view .fs-exit");
+  const hit = document.elementFromPoint(point.x, point.y);
+  return { ...point, hit: Boolean(hit && (hit === node || node.contains(hit))) };
+}, exitBox);
 await page.mouse.move(exitTarget.x, exitTarget.y);
 await wait(300);
 await page.mouse.click(exitTarget.x, exitTarget.y);
@@ -1470,7 +1513,7 @@ const controlState = () =>
       opacity: style ? Number(style.opacity) : null,
       visibility: style?.visibility ?? null,
       pointerEvents: style?.pointerEvents ?? null,
-      toolsOpen: document.querySelector('[data-testid="lyrics-tools-trigger"]')?.getAttribute("aria-expanded") ?? null,
+      chromeDock: document.querySelector(".fs-dock")?.classList.contains("is-concealed") === false,
     };
   });
 // True when the play button's centre is hit-tested onto the control bar (i.e. the controls take input).
@@ -1488,7 +1531,8 @@ const settleOpacity = async target => {
   const settled = state =>
     Math.abs((state.opacity ?? -1) - target) <= 0.02 && (target > 0.5 ? state.visibility === "visible" : state.visibility === "hidden");
   let state = await controlState();
-  for (let waited = 0; waited < 2000 && !settled(state); waited += 100) {
+  // The chrome hides on Better Lyrics' 3 s idle rule, so the fade only starts after that window.
+  for (let waited = 0; waited < 6000 && !settled(state); waited += 100) {
     await wait(100);
     state = await controlState();
   }
@@ -1504,15 +1548,25 @@ const pointerAway = async () => {
   await page.mouse.move(100, 200);
 };
 
-// Pointer over the lyrics only: the controls stay hidden and take no input.
+// The chrome is hover-only: a pointer over the lyrics leaves it hidden and takes no input.
 await pointerAway();
-const awayState = await settleOpacity(0);
+const movingState = await settleOpacity(0);
+check(
+  "chrome-hidden-over-lyrics",
+  movingState.concealed === true && movingState.opacity < 0.02 && movingState.pointerEvents === "none",
+  JSON.stringify(movingState)
+);
+const awayState = movingState;
 const awayHit = await hitsControls();
 check(
-  "hover-lyrics-keeps-controls-hidden",
-  awayState.concealed === true && awayState.opacity < 0.02 && awayState.visibility === "hidden" && awayState.pointerEvents === "none" && !awayHit,
+  "idle-hides-controls-and-cursor",
+  awayState.concealed === true && awayState.opacity < 0.02 && awayState.visibility === "hidden" &&
+    awayState.pointerEvents === "none" && !awayHit,
   JSON.stringify({ ...awayState, hitsControls: awayHit })
 );
+// The cursor stays visible while the chrome is hidden: it is how the bar is found again.
+const idleCursor = await page.evaluate(() => getComputedStyle(document.querySelector(".lyrics-view.is-fullscreen")).cursor);
+check("cursor-stays-visible-over-lyrics", idleCursor !== "none", `cursor ${idleCursor}`);
 
 // Playback continues while the controls are hidden.
 const hiddenStart = await audioState();
@@ -1526,21 +1580,19 @@ check(
   `advanced ${hiddenAdvance.toFixed(2)}s over 2 s, paused=${hiddenEnd.paused}`
 );
 
-// Roaming over the lyrics, including the point just above the controls' top edge, does not reveal them.
-// Derive that edge from the rendered footer: its height is intentionally fluid now, so a fixed
-// y-coordinate from the old laptop-sized control stack can land inside the controls themselves.
-const roamControlsTop = await page.$eval('[data-testid="fullscreen-controls"]', node =>
-  node.getBoundingClientRect().top
-);
-for (const [x, y] of [[300, 250], [640, 420], [900, 600], [640, Math.max(0, roamControlsTop - 8)]]) {
+// Roaming over the artwork and the lyrics never reveals the chrome: only the chrome's own surfaces
+// do. The roam ends over the lyrics, well clear of the bar and the corner tabs.
+for (const [x, y] of [[300, 250], [640, 420], [900, 600]]) {
   await page.mouse.move(x, y);
   await wait(40);
 }
-const roamState = await controlState();
+const roamShown = await controlState();
+const roamState = await settleOpacity(0);
 check(
-  "hover-lyrics-roam-stays-hidden",
-  roamState.concealed === true && roamState.opacity < 0.02 && roamState.pointerEvents === "none",
-  JSON.stringify(roamState)
+  "hover-lyrics-roam-keeps-chrome-hidden",
+  roamShown.concealed === true && roamState.concealed === true && roamState.opacity < 0.02 &&
+    roamState.pointerEvents === "none",
+  JSON.stringify({ roamShown, roamState })
 );
 
 // The shader keeps moving behind the hidden controls: the bottom-left corner is clear of lyrics and controls.
@@ -1548,7 +1600,7 @@ const hiddenShader = await motionOf({ x: 0, y: 760, width: 260, height: 140 });
 check("hover-hidden-shader-keeps-rendering", hiddenShader.avgDiff > 0.5, `avg frame change ${hiddenShader.avgDiff.toFixed(2)} over the hidden control area`);
 await page.screenshot({ path: join(shotDir, "05c-fullscreen-controls-hidden.png") });
 
-// Hovering the controls shows them; the fade completes within 250 ms.
+// Hovering the bar shows it; the fade completes within 250 ms.
 const playPoint = await centreOf('[data-testid="fullscreen-controls"] .play-button');
 await page.mouse.move(playPoint.x, playPoint.y);
 const revealedState = await settleOpacity(1);
@@ -1596,12 +1648,13 @@ check(
   JSON.stringify({ left: leftEdgeRevealed, right: rightEdgeRevealed })
 );
 
-// Leaving the area fades the controls out again.
+// Leaving the area fades the controls out again after the two-second hover window.
 await pointerAway();
 const leftState = await settleOpacity(0);
 check(
   "hover-leave-hides-controls",
-  leftState.concealed === true && leftState.opacity < 0.02 && leftState.visibility === "hidden" && leftState.toolsOpen === "false",
+  leftState.concealed === true && leftState.opacity < 0.02 && leftState.visibility === "hidden" &&
+    leftState.chromeDock === false,
   JSON.stringify(leftState)
 );
 
@@ -1617,29 +1670,34 @@ check(
   JSON.stringify(fade)
 );
 
-// An open dock popover keeps the controls visible while the pointer is elsewhere; closing it lets them go.
-// The dock now lives in the top-right inline row, so expand it before driving the source button.
-const toolsTrigger = '[data-testid="lyrics-tools-trigger"]';
-await wakeClick(toolsTrigger);
-await page.waitForSelector('button[title="Lyrics source"]');
-await wakeClick('button[title="Lyrics source"]');
+// An open dock popover pins the chrome: it stays up while the pointer rests elsewhere, and goes
+// once the popover closes and the pointer has been off the chrome for the hide delay.
+await page.mouse.move(100, 200);
+const dockOpenPoint = await centreOf('[data-testid="lyrics-dock"] button[title="Lyrics source"]');
+await page.mouse.move(dockOpenPoint.x, dockOpenPoint.y);
+await settleOpacity(1);
+await page.click('[data-testid="lyrics-dock"] button[title="Lyrics source"]');
+await page.waitForSelector(".dock-sources");
 await pointerAway();
-await wait(400);
+await wait(2600);
 const pinnedState = await controlState();
 const sourcesOpen = Boolean(await page.$(".dock-sources"));
 check(
   "hover-popover-pins-controls",
-  sourcesOpen && pinnedState.concealed === false && pinnedState.opacity > 0.95 && pinnedState.toolsOpen === "true",
-  `popover open=${sourcesOpen}; concealed=${pinnedState.concealed}, tools open=${pinnedState.toolsOpen}`
+  sourcesOpen && pinnedState.concealed === false && pinnedState.opacity > 0.95 && pinnedState.chromeDock === true,
+  `popover open=${sourcesOpen}; concealed=${pinnedState.concealed}, dock shown=${pinnedState.chromeDock}`
 );
-await wakeClick('button[title="Lyrics source"]');
-await wakeClick(toolsTrigger);
+// The trigger hides with the chrome, so hover it again before clicking it closed.
+await page.mouse.move(dockOpenPoint.x, dockOpenPoint.y);
+await wait(140);
+await page.click('[data-testid="lyrics-dock"] button[title="Lyrics source"]');
 await pointerAway();
 const closedState = await settleOpacity(0);
+const sourcesClosed = !(await page.$(".dock-sources"));
 check(
   "hover-popover-closed-hides-controls",
-  !(await page.$(".dock-sources")) && closedState.concealed === true,
-  `concealed=${closedState.concealed}, opacity ${closedState.opacity}`
+  sourcesClosed && closedState.concealed === true && closedState.opacity < 0.02,
+  `popover closed=${sourcesClosed}; concealed=${closedState.concealed}, opacity ${closedState.opacity}`
 );
 
 // Exit fullscreen with the controls hidden. The normal page keeps its dock visible, before and after 4 s.
@@ -1747,6 +1805,23 @@ const layoutAtSize = async (width, height) => {
   // Left column: the artwork and the title form one block, centred between the header and the controls
   // (wide windows); at 900 px and below the artwork is hidden and the title stays at the top. The lyrics
   // column keeps the title out of the header. The active line's left edge is recorded for the record.
+  // The top-right actions are hover-only, so travel to the exit button before reading its hit-test.
+  const exitPoint = await page.evaluate(() => {
+    const box = document.querySelector(".lyrics-view .fs-exit")?.getBoundingClientRect();
+    return box ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : null;
+  });
+  if (exitPoint) {
+    // Two moves: the first wakes the hover-only actions, the second confirms the pointer is on them.
+    await page.mouse.move(exitPoint.x - 60, exitPoint.y + 60);
+    await page.mouse.move(exitPoint.x, exitPoint.y);
+    await page
+      .waitForFunction(() => {
+        const exit = document.querySelector(".lyrics-view .fs-exit");
+        return !exit || getComputedStyle(exit).visibility !== "hidden";
+      }, { timeout: 3000 })
+      .catch(() => {});
+    await wait(120);
+  }
   const art = await page.evaluate(() => {
     const side = document.querySelector(".fs-side");
     if (!side) return { present: false };
@@ -1792,6 +1867,10 @@ const layoutAtSize = async (width, height) => {
       exitRight: exitBox ? exitBox.right : null,
       exitTop: exitBox ? exitBox.top : null,
       exitHit,
+      exitHitTag: (() => {
+        const hit = exitBox ? document.elementFromPoint(exitBox.left + exitBox.width / 2, exitBox.top + exitBox.height / 2) : null;
+        return hit ? `${hit.tagName.toLowerCase()}.${String(hit.className).slice(0, 60)}` : null;
+      })(),
       inactiveLeft: inactiveLine ? inactiveLine.left : null,
       bodyPaddingRight: parseFloat(getComputedStyle(document.querySelector(".lyrics-body")).paddingRight),
       activeLeft: activeLine ? activeLine.left : null,
@@ -1832,7 +1911,7 @@ const layoutAtSize = async (width, height) => {
   }
   // The exit button is in the top-right corner of the window, with lyrics on or off.
   const exitOk = art.exitRight !== null && art.viewportWidth - art.exitRight <= 60 && art.exitTop < 40 && art.exitHit;
-  check(`exit-top-right-${width}x${height}`, exitOk, `exit right ${art.exitRight?.toFixed(0)} of ${art.viewportWidth}, top ${art.exitTop?.toFixed(0)}`);
+  check(`exit-top-right-${width}x${height}`, exitOk, `exit right ${art.exitRight?.toFixed(0)} of ${art.viewportWidth}, top ${art.exitTop?.toFixed(0)}, hit ${art.exitHit}, over ${art.exitHitTag}`);
 };
 await layoutAtSize(1280, 720);
 await layoutAtSize(800, 600);

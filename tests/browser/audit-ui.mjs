@@ -344,6 +344,19 @@ await page.evaluateOnNewDocument(
         libraryEngine: "sqlite",
         codecs: {},
       }),
+      // The host's system-font scan (src-tauri/src/fonts.rs), stubbed: duplicates, mixed case and a
+      // stray preset name exercise the renderer-side merge, and the fallback families stay usable.
+      fonts: {
+        list: async () => [
+          { family: "Georgia", styles: ["Bold", "Regular"] },
+          { family: "georgia", styles: ["Italic"] },
+          { family: "Segoe UI", styles: ["Regular", "Semibold"] },
+          { family: "Noto Sans CJK JP", styles: ["Regular"] },
+          { family: "system", styles: ["Regular"] },
+          ...["Arial", "Helvetica Neue", "Verdana", "Tahoma", "Trebuchet MS", "Roboto", "Noto Sans", "Palatino Linotype", "Times New Roman"]
+            .map(family => ({ family, styles: ["Regular"] })),
+        ],
+      },
       library: {
         snapshot: async () => structuredClone(snapshot),
         addFolder: async () => ({ canceled: true }),
@@ -637,8 +650,23 @@ const clickText = async (selector, wanted, exact = true) => {
   }
   throw new Error(`No ${selector} with text ${JSON.stringify(wanted)}; saw ${JSON.stringify(await page.$$eval(selector, nodes => nodes.map(node => node.textContent?.replace(/\s+/g, " ").trim())))}`);
 };
+// The fullscreen chrome is hover-only: the exit button lives in the top-right actions, which stay
+// hidden until the pointer is on them. Travel to the button and wait for the reveal before clicking.
+const wakeExit = async () => {
+  const exit = await page.$("button.fs-exit");
+  if (!exit) return;
+  const box = await exit.evaluate(node => node.getBoundingClientRect().toJSON());
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForFunction(() => {
+    const node = document.querySelector("button.fs-exit");
+    if (!node) return true;
+    return getComputedStyle(node).visibility !== "hidden";
+  }, { timeout: 3000 }).catch(() => {});
+  await wait(120);
+};
 const leaveImmersive = async () => {
   if (await page.$('button.fs-exit')) {
+    await wakeExit();
     await page.click('button.fs-exit');
     await page.waitForSelector('.sidebar');
     await page.waitForSelector('[data-player-moving]', { hidden: true, timeout: 3000 });
@@ -1737,6 +1765,8 @@ await runSection("expanded-player-controls-completes", async () => {
   await closeQueue();
   await page.click('[data-testid="open-now-playing"]'); await wait(150);
   check("player-fullscreen-open", Boolean(await page.$(".lyrics-view.is-fullscreen")), "fullscreen button");
+  // The exit button lives in the hover-only top-right actions: travel to it before clicking.
+  await wakeExit();
   await page.click('button[aria-label="Exit Now Playing"]'); await wait(120);
   check("player-fullscreen-close", !(await page.$(".lyrics-view.is-fullscreen")), "exit button");
   await pausePlayback();
@@ -1796,6 +1826,33 @@ await runSection("expanded-appearance-controls-completes", async () => {
     await selectSetting("Font", value);
     check(`appearance-font-option-${value}`, (await storedSettings()).appearance?.fontFamily === value, value);
   }
+  await selectSetting("Font", "system");
+  // "System default" is two stacks: the platform UI face for the shell, Better Lyrics' Satoshi-led
+  // stack for the lyrics renderer, and the bundled Satoshi face must actually be loadable.
+  const presetStacks = await page.$eval("html", node => ({
+    ui: node.style.getPropertyValue("--font"),
+    lyrics: node.style.getPropertyValue("--blyrics-font-family"),
+  }));
+  check("appearance-font-system-preset-stacks", /system-ui/.test(presetStacks.ui) && /^"?Satoshi"?/.test(presetStacks.lyrics.trim()), JSON.stringify(presetStacks));
+  const satoshiReady = await page.evaluate(async () => {
+    await document.fonts.load("700 16px Satoshi");
+    return document.fonts.check("700 16px Satoshi");
+  });
+  check("appearance-font-satoshi-bundled", satoshiReady === true, `document.fonts.check → ${satoshiReady}`);
+  // A family that is saved but not installed stays selected and labelled instead of snapping.
+  const beforeMissing = await storedSettings();
+  await page.evaluate(saved => {
+    localStorage.setItem("cadence.harness.settings.v1", JSON.stringify({ ...saved, appearance: { ...saved.appearance, fontFamily: "Zeta Sans" } }));
+  }, beforeMissing);
+  await page.reload({ waitUntil: "domcontentloaded" }); await page.waitForSelector('[data-testid="settings-view"]'); await wait(500);
+  await nav("Settings"); await settingsTab("Appearance");
+  const missingState = await page.evaluate(() => ({
+    value: document.querySelector('[data-testid="font-select"]').value,
+    hint: document.querySelector('[data-testid="font-missing"]')?.textContent ?? "",
+    option: [...document.querySelectorAll('[data-testid="font-select"] option')].find(node => node.value === "Zeta Sans")?.textContent ?? "",
+    ui: document.documentElement.style.getPropertyValue("--font"),
+  }));
+  check("appearance-font-missing-stays-selected", missingState.value === "Zeta Sans" && /not installed/.test(missingState.hint) && /not installed/.test(missingState.option) && /Zeta Sans/.test(missingState.ui) && /sans-serif/.test(missingState.ui), JSON.stringify(missingState));
   await selectSetting("Font", "system");
   await toggleSetting("Blur artwork behind the player");
   check("appearance-blur-toggle-live", (await page.$eval("html", node => node.dataset.blurArtwork)) === "false", "artwork layer disabled");
