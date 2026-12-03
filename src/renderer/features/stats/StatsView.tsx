@@ -9,6 +9,7 @@ import { Artwork } from "../../components/Artwork";
 import { ArtistAvatar } from "../../components/ArtistAvatar";
 import { SourceBadge } from "../../components/SourceBadge";
 import { MarqueeText } from "../../components/MarqueeText";
+import { getActualPlaySeconds } from "../../audio/playTimeService";
 import { useHistory } from "../../state/historyStore";
 import { useLibrary } from "../../state/libraryStore";
 import { usePlayer } from "../../state/playerStore";
@@ -99,6 +100,15 @@ export function StatsView() {
   const playMediaItem = usePlayer(state => state.playMediaItem);
   const showToast = useUi(state => state.showToast);
   const [now] = useState(() => Date.now());
+  const [playSeconds, setPlaySeconds] = useState<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = () => { void getActualPlaySeconds().then(value => { if (active) setPlaySeconds(value); }); };
+    refresh();
+    const timer = window.setInterval(refresh, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
 
   useEffect(() => {
     void load();
@@ -165,6 +175,7 @@ export function StatsView() {
         <div className="empty-state stats-empty" data-testid="stats-empty">
           <ChartColumn size={44} aria-hidden="true" />
           <h1>No listening patterns yet</h1>
+          {playSeconds !== null ? <p>Actual play time: {formatStartedTime(playSeconds)} (measured since this feature was introduced)</p> : null}
           <p>Play a few songs and Cadence will chart what you reach for, when you listen, and what keeps coming back.</p>
           {tracks.length > 0 ? (
             <button
@@ -220,9 +231,9 @@ export function StatsView() {
         </article>
         <article className="stat-card">
           <Clock3 size={19} aria-hidden="true" />
-          <span>Started-track time</span>
-          <strong>{formatStartedTime(stats.startedTrackSeconds)}</strong>
-          <em>Lengths of the tracks you started</em>
+          <span>Actual play time</span>
+          <strong>{playSeconds === null ? "Unavailable" : formatStartedTime(playSeconds)}</strong>
+          <em>Measured since this feature was introduced</em>
         </article>
         <article className="stat-card">
           <ChartColumn size={19} aria-hidden="true" />
@@ -399,8 +410,9 @@ export function StatsView() {
       </section>
 
       <p className="muted stats-footnote">
-        Cadence records when a track starts, not how much of it you heard. “Started-track time” is therefore
-        the sum of those tracks’ full lengths, not a measured listening duration.
+        Actual play time is measured from playback and does not include older listening history.
+        Legacy started-track time in the recent history is {formatStartedTime(stats.startedTrackSeconds)}
+        (the full lengths of tracks started, not measured listening).
       </p>
     </div>
   );

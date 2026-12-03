@@ -21,6 +21,8 @@ import { resolvePlaybackSource } from "./playbackSource";
 
 export interface AudioEngineEvents {
   time: { position: number; duration: number; buffered: number };
+  /** Fired synchronously before changing or discarding the active media clock. */
+  playTimeBoundary: undefined;
   state: { playing: boolean; buffering: boolean; ended: boolean };
   error: {
     code: number | null;
@@ -470,6 +472,7 @@ export class AudioEngine {
     // A paused standby preload is harmless and may still be the next queue entry, so keep it.
     if (!standby.element.paused) this.retireDeck(standby);
 
+    this.emit("playTimeBoundary", undefined);
     this.buffering = true;
     this.emit("state", { playing: false, buffering: true, ended: false });
     this.setDeckReplayGain(deck, options.gain);
@@ -720,6 +723,7 @@ export class AudioEngine {
   }
 
   pause(): void {
+    this.emit("playTimeBoundary", undefined);
     // Invalidate pending native ALAC preparation/preloads so a user pause, queue clear or shutdown
     // cannot attach a superseded result and unexpectedly start that track.
     this.loadGeneration++;
@@ -741,7 +745,10 @@ export class AudioEngine {
   seek(seconds: number): void {
     if (!Number.isFinite(seconds)) return;
     const duration = Number.isFinite(this.element.duration) ? this.element.duration : seconds;
-    this.element.currentTime = Math.max(0, Math.min(seconds, Math.max(0, duration - 0.05)));
+    const target = Math.max(0, Math.min(seconds, Math.max(0, duration - 0.05)));
+    if (target === this.element.currentTime) return;
+    this.emit("playTimeBoundary", undefined);
+    this.element.currentTime = target;
     this.emitTime();
   }
 
@@ -777,6 +784,7 @@ export class AudioEngine {
   }
 
   dispose(): void {
+    this.emit("playTimeBoundary", undefined);
     this.loadGeneration++;
     this.preloadGeneration++;
     this.buffering = false;

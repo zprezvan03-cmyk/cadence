@@ -507,6 +507,20 @@ pub async fn cmd_history_clear(state: State<'_, AppState>) -> Result<(), String>
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+pub async fn cmd_actual_play_time_save(id: String, milliseconds: f64, state: State<'_, AppState>) -> Result<(), String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || db.save_actual_play_time(&id, milliseconds))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn cmd_actual_play_time_get(state: State<'_, AppState>) -> Result<f64, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || db.actual_play_time())
+        .await.map_err(|e| e.to_string())?
+}
+
 /// Returns all cached track intelligence rows (popularity estimates and skip/completion counts).
 #[tauri::command]
 pub async fn cmd_intelligence_list(

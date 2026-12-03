@@ -1,5 +1,17 @@
 # Changelog
 
+Branch: `arena/de076361-cadence` (branched from `main` @ `4d56cbe`)
+Date: 2026-12-03
+
+## Actual play time
+
+- Measure active playback using the audio engine's media events, a monotonic clock and media progress rather than summing started-track durations. Pause, buffering, seeking and track transitions are handled separately.
+- Persist idempotent per-session high-water marks in the library SQLite database; flush periodically and attempt a final flush on page hide. The statistics view displays measured play time and labels the separate legacy started-track estimate.
+- Existing play history remains unchanged; historical started-track durations cannot be converted to actual listening time. Measurement begins with this version.
+- Verification: typecheck and web build passed; 10 focused tests passed, including simulated 30-minute playback and session persistence. The full suite was blocked by missing audio fixtures and a machine-local API-key file. Cargo was unavailable, so Rust compilation and desktop integration were not verified. Shutdown flushing is best-effort; an abrupt exit can lose time since the last flush.
+
+---
+
 Branch: `arena/f3cb8f17-cadence` (dibuat dari `main` @ `cc35df7`)
 Tanggal: 2026-11-22 — 2026-11-23
 
