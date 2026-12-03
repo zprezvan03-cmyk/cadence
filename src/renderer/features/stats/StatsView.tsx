@@ -16,6 +16,7 @@ import { usePlayer } from "../../state/playerStore";
 import { useUi } from "../../state/uiStore";
 import {
   computeListeningStats,
+  formatPlayMinutes,
   type RankedAlbum,
   type RankedArtist,
   type RankedHistoryTrack,
@@ -25,19 +26,6 @@ const numberFormat = new Intl.NumberFormat();
 
 function formatCount(value: number): string {
   return numberFormat.format(Math.max(0, Math.round(value)));
-}
-
-function formatStartedTime(seconds: number): string {
-  const totalMinutes = Math.floor(Math.max(0, seconds) / 60);
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  if (hours >= 24) {
-    const days = Math.floor(hours / 24);
-    const remainingHours = hours % 24;
-    return `${formatCount(days)}d ${remainingHours}h`;
-  }
-  if (hours > 0) return `${formatCount(hours)}h ${minutes}m`;
-  return `${minutes}m`;
 }
 
 function formatDate(timestamp: number): string {
@@ -175,7 +163,7 @@ export function StatsView() {
         <div className="empty-state stats-empty" data-testid="stats-empty">
           <ChartColumn size={44} aria-hidden="true" />
           <h1>No listening patterns yet</h1>
-          {playSeconds !== null ? <p>Actual play time: {formatStartedTime(playSeconds)} (measured since this feature was introduced)</p> : null}
+          {playSeconds !== null ? <p>Actual play time: {formatPlayMinutes(playSeconds)} (measured since this feature was introduced)</p> : null}
           <p>Play a few songs and Cadence will chart what you reach for, when you listen, and what keeps coming back.</p>
           {tracks.length > 0 ? (
             <button
@@ -232,7 +220,7 @@ export function StatsView() {
         <article className="stat-card">
           <Clock3 size={19} aria-hidden="true" />
           <span>Actual play time</span>
-          <strong>{playSeconds === null ? "Unavailable" : formatStartedTime(playSeconds)}</strong>
+          <strong>{playSeconds === null ? "Unavailable" : formatPlayMinutes(playSeconds)}</strong>
           <em>Measured since this feature was introduced</em>
         </article>
         <article className="stat-card">
@@ -411,7 +399,7 @@ export function StatsView() {
 
       <p className="muted stats-footnote">
         Actual play time is measured from playback and does not include older listening history.
-        Legacy started-track time in the recent history is {formatStartedTime(stats.startedTrackSeconds)}
+        Legacy started-track time in the recent history is {formatPlayMinutes(stats.startedTrackSeconds)}
         (the full lengths of tracks started, not measured listening).
       </p>
     </div>

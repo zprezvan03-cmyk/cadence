@@ -3,6 +3,13 @@ import type { HistoryEntry, MediaItem, Track, TrackSource } from "../../../share
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Display total whole minutes without converting to hours or days. */
+export function formatPlayMinutes(seconds: number): string {
+  const minutes = Number.isFinite(seconds) ? Math.floor(Math.max(0, seconds) / 60) : 0;
+  return `${new Intl.NumberFormat().format(minutes)}m`;
+}
+
+
 export interface RankedHistoryTrack {
   source: TrackSource;
   sourceKey: string;

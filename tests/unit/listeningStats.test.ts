@@ -247,3 +247,14 @@ describe("discovery shelves", () => {
     ]);
   });
 });
+
+
+describe("play time display", () => {
+  it("always displays total whole minutes, including beyond hours and days", async () => {
+    const { formatPlayMinutes } = await import("../../src/renderer/features/stats/listeningStats");
+    expect(formatPlayMinutes(59)).toBe("0m");
+    expect(formatPlayMinutes(1800)).toBe("30m");
+    expect(formatPlayMinutes(3600)).toBe("60m");
+    expect(formatPlayMinutes(86400)).toBe(`${new Intl.NumberFormat().format(1440)}m`);
+  });
+});

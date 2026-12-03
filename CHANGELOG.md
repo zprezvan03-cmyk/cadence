@@ -7,6 +7,7 @@ Date: 2026-12-03
 
 - Measure active playback using the audio engine's media events, a monotonic clock and media progress rather than summing started-track durations. Pause, buffering, seeking and track transitions are handled separately.
 - Persist idempotent per-session high-water marks in the library SQLite database; flush periodically and attempt a final flush on page hide. The statistics view displays measured play time and labels the separate legacy started-track estimate.
+- Play time is displayed as total whole minutes only, even beyond one hour or day.
 - Existing play history remains unchanged; historical started-track durations cannot be converted to actual listening time. Measurement begins with this version.
 - Verification: typecheck and web build passed; 10 focused tests passed, including simulated 30-minute playback and session persistence. The full suite was blocked by missing audio fixtures and a machine-local API-key file. Cargo was unavailable, so Rust compilation and desktop integration were not verified. Shutdown flushing is best-effort; an abrupt exit can lose time since the last flush.
 
