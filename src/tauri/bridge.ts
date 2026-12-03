@@ -846,6 +846,10 @@ export async function installTauriBridge(): Promise<InstalledTauriBridge> {
       },
     },
 
+    actualPlayTime: {
+      get: () => invoke<number>("cmd_actual_play_time_get"),
+      save: (id, milliseconds) => invoke<void>("cmd_actual_play_time_save", { id, milliseconds }),
+    },
     history: {
       async add(args: {
         source: TrackSource;

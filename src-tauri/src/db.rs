@@ -179,6 +179,9 @@ impl LibraryDb {
         conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;
+            CREATE TABLE IF NOT EXISTS actual_play_sessions (
+              id TEXT PRIMARY KEY, milliseconds REAL NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS tracks (
               id INTEGER PRIMARY KEY,
               path TEXT NOT NULL UNIQUE,
@@ -414,6 +417,25 @@ impl LibraryDb {
         let id: i64 = tx.query_row("SELECT last_insert_rowid()", [], |row| row.get(0)).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(id)
+    }
+
+    /// Per-process high-water marks make retries idempotent and keep concurrent sessions separate.
+    pub fn save_actual_play_time(&self, id: &str, milliseconds: f64) -> Result<(), String> {
+        if id.is_empty() || id.len() > 128 || !milliseconds.is_finite() || milliseconds < 0.0 {
+            return Err("Invalid play time".into());
+        }
+        let conn = self.conn.lock().map_err(|_| "DB mutex poisoned")?;
+        conn.execute(
+            "INSERT INTO actual_play_sessions (id, milliseconds) VALUES (?1, ?2)              ON CONFLICT(id) DO UPDATE SET milliseconds = MAX(milliseconds, excluded.milliseconds)",
+            params![id, milliseconds],
+        ).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn actual_play_time(&self) -> Result<f64, String> {
+        let conn = self.conn.lock().map_err(|_| "DB mutex poisoned")?;
+        conn.query_row("SELECT COALESCE(SUM(milliseconds), 0.0) FROM actual_play_sessions", [], |row| row.get(0))
+            .map_err(|e| e.to_string())
     }
 
     pub fn list_history(&self, limit: usize) -> Result<Vec<HistoryEntry>, String> {

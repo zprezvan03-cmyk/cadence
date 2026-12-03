@@ -948,6 +948,10 @@ export interface CadenceApi {
     list(): Promise<HistoryEntry[]>;
     clear(): Promise<void>;
   };
+  actualPlayTime?: {
+    get(): Promise<number>;
+    save(id: string, milliseconds: number): Promise<void>;
+  };
   intelligence?: {
     list(): Promise<TrackIntelligenceRecord[]>;
     upsert(records: TrackIntelligenceRecord[]): Promise<void>;
