@@ -542,7 +542,7 @@ impl LibraryDb {
                 .query_row("SELECT COALESCE(MAX(id), 0) FROM listening_history", [], |row| row.get::<_, i64>(0))
                 .map_err(|e| e.to_string())?,
         };
-        let raw: Vec<HistoryRow> = if let Some(cursor) = &cursor {
+        let mut raw: Vec<HistoryRow> = if let Some(cursor) = &cursor {
             let mut stmt = conn
                 .prepare(
                     "SELECT id, source_kind, track_id, remote_id, canonical_url, played_at, payload
