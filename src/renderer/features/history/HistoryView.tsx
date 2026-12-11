@@ -19,7 +19,7 @@ const dayLabel = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "s
 const timeLabel = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 export function HistoryView() {
-  const { entries, loading, error, load, clear } = useHistory(state => state);
+  const { entries, loading, error, loaded, hasMore, load, loadMore, clear } = useHistory(state => state);
   const playTrack = usePlayer(state => state.playTrack);
   const showToast = useUi(state => state.showToast);
 
@@ -54,7 +54,7 @@ export function HistoryView() {
     void clear();
   }, [clear]);
 
-  if (loading) {
+  if (loading && !loaded) {
     return <div className="view-loading" role="status">Loading history…</div>;
   }
 
@@ -68,6 +68,7 @@ export function HistoryView() {
       <div className="empty-state" data-testid="history-error">
         <p>Unable to load listening history.</p>
         <p className="muted">{error}</p>
+        {hasMore ? <button type="button" onClick={() => void loadMore()}>Load older plays</button> : null}
       </div>
     );
   }
@@ -80,6 +81,7 @@ export function HistoryView() {
         <p className="muted">
           Tracks you play appear here, newest first, and stay available after you restart Cadence.
         </p>
+        {hasMore ? <button type="button" onClick={() => void loadMore()}>Load older plays</button> : null}
       </div>
     );
   }
@@ -166,6 +168,13 @@ export function HistoryView() {
           );
         })}
       </div>
+      {hasMore ? (
+        <div className="history-pagination">
+          <button type="button" onClick={() => void loadMore()} disabled={loading}>
+            {loading ? "Loading…" : "Load older plays"}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

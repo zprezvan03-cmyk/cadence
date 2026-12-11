@@ -16,7 +16,9 @@ import type {
   ArtistImageProviderReport,
   CadenceApi,
   DecodeDeleteOutcome,
+  HistoryCursor,
   HistoryEntry,
+  HistoryPage,
   HistoryPayload,
   LibraryScanResult,
   LibrarySnapshot,
@@ -178,6 +180,19 @@ function normalizeHistoryPayload(row: HistoryRow, source: TrackSource): HistoryP
     playbackMechanism: "remote-provider",
     fetchedAt: remotePayload?.fetchedAt ?? row.playedAt,
   };
+}
+
+function mapHistoryRows(rows: HistoryRow[]): HistoryEntry[] {
+  return (rows ?? []).flatMap(row => {
+    const source = historySourceFromRow(row);
+    if (!source) return [];
+    return [{
+      id: row.id,
+      source,
+      playedAt: row.playedAt,
+      payload: normalizeHistoryPayload(row, source),
+    }];
+  });
 }
 
 type DbMutation =
@@ -868,18 +883,18 @@ export async function installTauriBridge(): Promise<InstalledTauriBridge> {
 
       async list(): Promise<HistoryEntry[]> {
         const rows = await invoke<HistoryRow[]>("cmd_history_list");
-        return (rows ?? []).flatMap(row => {
-          const source = historySourceFromRow(row);
-          if (!source) return [];
-          return [
-            {
-              id: row.id,
-              source,
-              playedAt: row.playedAt,
-              payload: normalizeHistoryPayload(row, source),
-            },
-          ];
-        });
+        return mapHistoryRows(rows ?? []);
+      },
+
+      async page(cursor?: HistoryCursor, limit?: number): Promise<HistoryPage> {
+        const page = await invoke<{ entries: HistoryRow[]; nextCursor: HistoryCursor | null }>(
+          "cmd_history_page",
+          { cursor: cursor ?? null, limit: limit ?? 250 },
+        );
+        return {
+          entries: mapHistoryRows(page?.entries ?? []),
+          nextCursor: page?.nextCursor ?? null,
+        };
       },
 
       async clear(): Promise<void> {

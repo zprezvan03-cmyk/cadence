@@ -285,6 +285,7 @@ pub fn run() {
             commands::cmd_db_mutate,
             commands::cmd_history_add,
             commands::cmd_history_list,
+            commands::cmd_history_page,
             commands::cmd_history_clear,
             commands::cmd_actual_play_time_save,
             commands::cmd_actual_play_time_get,

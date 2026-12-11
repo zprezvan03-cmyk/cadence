@@ -3,8 +3,7 @@
  *
  * Drives the real production renderer bundle (`dist/`) in headless Chromium backed by an on-disk
  * SQLite database (`library.db` via `LibraryStore` / `node:sqlite` `listening_history` table) that
- * enforces the exact Tauri v2 `cmd_history_add` / `cmd_history_list` / `cmd_history_clear` IPC
- * contract.
+ * enforces the Tauri v2 add/list/page/clear history IPC contract.
  *
  * Verifies:
  *   1. Initial launch with empty storage shows empty History and no Recently Played shelf.
@@ -42,6 +41,7 @@ import chromium, { inflate, setupLambdaEnvironment } from "@sparticuz/chromium";
 import { LibraryStore } from "../../src/main/library/store";
 import { scanLibrary } from "../../src/main/library/scanner";
 import { SettingsStore } from "../../src/main/settings";
+import type { HistoryCursor } from "../../src/shared/types";
 
 const root = resolve(import.meta.dirname, "../..");
 const outDir = join(root, "dist");
@@ -302,6 +302,10 @@ const server = createServer(async (req, res) => {
         }
         case "/api/history/list":
           return sendJson(store.listHistory());
+        case "/api/history/page": {
+          const { cursor, limit } = (body ?? {}) as { cursor?: HistoryCursor; limit?: number };
+          return sendJson(store.listHistoryPage(cursor, limit ?? 250));
+        }
         case "/api/history/clear":
           if (failClear) {
             return sendJson({ error: "Database is locked (os error 5)" }, 500);
@@ -537,6 +541,8 @@ const launchAppPage = async (): Promise<Page> => {
           return res?.id;
         },
         list: () => call("/api/history/list"),
+        page: (cursor?: HistoryCursor, limit?: number) =>
+          call("/api/history/page", { cursor: cursor ?? null, limit: limit ?? 250 }),
         clear: async () => {
           await call("/api/history/clear", {});
         },

@@ -77,6 +77,20 @@ function installBridge(seed: Array<{ trackId: number; playedAt: number; payload:
         },
         list: async () =>
           [...entries].sort((a, b) => b.playedAt - a.playedAt || b.id - a.id),
+        page: async (cursor?: { playedAt: number; id: number; maxId: number }, limit = 250) => {
+          const maxId = cursor?.maxId ?? entries.reduce((max, entry) => Math.max(max, entry.id), 0);
+          const rows = [...entries]
+            .filter(entry => entry.id <= maxId && (!cursor || entry.playedAt < cursor.playedAt ||
+              (entry.playedAt === cursor.playedAt && entry.id < cursor.id)))
+            .sort((a, b) => b.playedAt - a.playedAt || b.id - a.id);
+          const hasMore = rows.length > limit;
+          const pageRows = rows.slice(0, limit);
+          const last = pageRows.at(-1);
+          return {
+            entries: pageRows,
+            nextCursor: hasMore && last ? { playedAt: last.playedAt, id: last.id, maxId } : null,
+          };
+        },
         clear: async () => {
           entries.length = 0;
         },
@@ -86,7 +100,7 @@ function installBridge(seed: Array<{ trackId: number; playedAt: number; payload:
 }
 
 afterEach(() => {
-  useHistory.setState({ entries: [], loading: false, error: null, loaded: false });
+  useHistory.setState({ entries: [], loading: false, error: null, loaded: false, hasMore: false, cursor: null });
   (globalThis as { window?: unknown }).window = undefined;
 });
 
@@ -103,6 +117,28 @@ describe("history store", () => {
       "Older",
     ]);
     expect(useHistory.getState().loading).toBe(false);
+  });
+
+  it("hydrates every history page beyond 1,000 rows without gaps for tied timestamps", async () => {
+    const playedAt = Date.now();
+    const count = 2_305;
+    installBridge(Array.from({ length: count }, (_, index) => ({
+      trackId: index + 1,
+      playedAt,
+      payload: { title: `Track ${index + 1}` },
+    })));
+
+    await useHistory.getState().load();
+    expect(useHistory.getState().entries).toHaveLength(250);
+    expect(useHistory.getState().hasMore).toBe(true);
+
+    await useHistory.getState().loadAll();
+    const entries = useHistory.getState().entries;
+    expect(entries).toHaveLength(count);
+    expect(entries[0].id).toBe(count);
+    expect(entries.at(-1)?.id).toBe(1);
+    expect(useHistory.getState().hasMore).toBe(false);
+    expect(new Set(entries.map(entry => entry.id)).size).toBe(count);
   });
 
   it("adds a played track and persists it through the bridge", async () => {
@@ -149,7 +185,7 @@ describe("history store", () => {
     expect(useHistory.getState().loaded).toBe(true);
 
     // Simulate app restart: store state resets, but the bridge (SQLite) still has the data.
-    useHistory.setState({ entries: [], loading: false, error: null, loaded: false });
+    useHistory.setState({ entries: [], loading: false, error: null, loaded: false, hasMore: false, cursor: null });
     installBridge([
       { trackId: 1, playedAt: now - 2000, payload: { title: "Track A" } },
       { trackId: 2, playedAt: now - 1000, payload: { title: "Track B" } },

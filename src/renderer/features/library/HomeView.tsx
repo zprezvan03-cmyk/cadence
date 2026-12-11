@@ -45,7 +45,7 @@ export function HomeView() {
   const playQueue = usePlayer(state => state.playQueue);
   const playShuffled = usePlayer(state => state.playShuffled);
   const playTrack = usePlayer(state => state.playTrack);
-  const { entries: historyEntries, load: loadHistory } = useHistory(state => state);
+  const { entries: historyEntries, loadThrough: loadHistoryThrough } = useHistory(state => state);
   const homeSettings = useSettings(state => state.settings?.home);
   const settingsLoaded = useSettings(state => state.loaded);
   const [now] = useState(() => Date.now());
@@ -54,8 +54,10 @@ export function HomeView() {
   // uses. Both views share the useHistory store, so a new play start or a clear-history updates
   // both automatically without a reload.
   useEffect(() => {
-    void loadHistory();
-  }, [loadHistory]);
+    // Home calculations only need a 30-day window of history; fetch older pages lazily instead of
+    // hydrating an unbounded lifetime log on every application launch.
+    void loadHistoryThrough(now - 30 * 24 * 60 * 60 * 1000);
+  }, [loadHistoryThrough, now]);
 
   const recentlyPlayed = useMemo(() => {
     const seen = new Set<string>();

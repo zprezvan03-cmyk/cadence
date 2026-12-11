@@ -330,8 +330,8 @@ function toDiscoveryTracks(
     const lastPlayedAt = Math.max(finiteNonNegative(track.lastPlayedAt), aggregate?.lastPlayedAt ?? 0);
     return {
       track,
-      // The library counter is all-time; history is capped. Taking the larger keeps shelves useful
-      // both before and after that cap starts pruning very old sessions.
+      // The library counter and stored history both summarize play starts; taking the larger keeps
+      // shelves useful when some history rows do not map to a current library track.
       playCount: Math.max(finiteNonNegative(track.playCount), aggregate?.count ?? 0),
       recentPlayCount: aggregate?.recentCount ?? 0,
       lastPlayedAt: lastPlayedAt > 0 ? lastPlayedAt : null,

@@ -81,7 +81,7 @@ function BarChart({
 
 export function StatsView() {
   const snapshot = useLibrary(state => state.snapshot);
-  const { entries, loading, error, load } = useHistory(state => state);
+  const { entries, loading, error, loadAll } = useHistory(state => state);
   const navigate = useUi(state => state.navigate);
   const playQueue = usePlayer(state => state.playQueue);
   const playTrack = usePlayer(state => state.playTrack);
@@ -99,8 +99,8 @@ export function StatsView() {
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void loadAll();
+  }, [loadAll]);
 
   const tracks = useMemo(() => snapshot?.tracks ?? [], [snapshot?.tracks]);
   const stats = useMemo(

@@ -48,9 +48,68 @@ pub struct HistoryEntry {
     pub payload: Value,
 }
 
-/// The most history rows to keep. Played tracks are append-only, so growth is bounded by dropping
-/// the oldest plays once the cap is reached.
-const HISTORY_CAP: usize = 1000;
+/// Stable keyset cursor for descending history pagination. `max_id` snapshots the newest row ID
+/// on the first page so plays added while a client is paging do not shift later pages.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryCursor {
+    pub played_at: i64,
+    pub id: i64,
+    pub max_id: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPage {
+    pub entries: Vec<HistoryEntry>,
+    pub next_cursor: Option<HistoryCursor>,
+}
+
+type HistoryRow = (i64, String, Option<i64>, Option<String>, Option<String>, i64, String);
+
+fn history_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+    ))
+}
+
+fn decode_history_rows<I>(rows: I) -> Vec<HistoryEntry>
+where
+    I: IntoIterator<Item = rusqlite::Result<HistoryRow>>,
+{
+    let mut out = Vec::new();
+    for row in rows.into_iter().flatten() {
+        let (id, source_kind, track_id, remote_id, canonical_url, played_at, raw_payload) = row;
+        let valid = match source_kind.as_str() {
+            "local" => track_id.is_some() && remote_id.is_none(),
+            "youtube" | "youtube-music" => track_id.is_none() && remote_id.is_some(),
+            _ => false,
+        };
+        if !valid {
+            continue;
+        }
+        // Skip a row whose payload no longer parses instead of failing the whole restore.
+        let Ok(payload) = serde_json::from_str(&raw_payload) else {
+            continue;
+        };
+        out.push(HistoryEntry {
+            id,
+            source_kind,
+            track_id,
+            remote_id,
+            canonical_url,
+            played_at,
+            payload,
+        });
+    }
+    out
+}
 
 /// Cached popularity and behavioral listening intelligence keyed by normalized recording identity.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -406,14 +465,6 @@ impl LibraryDb {
             params![source_kind, track_id, remote_id, canonical_url, played_at, payload],
         )
         .map_err(|e| e.to_string())?;
-        // Bound growth: keep the most recent plays, drop the rest.
-        tx.execute(
-            "DELETE FROM listening_history WHERE id NOT IN (
-                SELECT id FROM listening_history ORDER BY played_at DESC, id DESC LIMIT ?1
-            )",
-            params![HISTORY_CAP as i64],
-        )
-        .map_err(|e| e.to_string())?;
         let id: i64 = tx.query_row("SELECT last_insert_rowid()", [], |row| row.get(0)).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(id)
@@ -438,6 +489,8 @@ impl LibraryDb {
             .map_err(|e| e.to_string())
     }
 
+    /// Lists newest-first. The limit is explicit; callers that need every row can use
+    /// `list_history_all` or the keyset-paginated `list_history_page` API.
     pub fn list_history(&self, limit: usize) -> Result<Vec<HistoryEntry>, String> {
         let conn = self.conn.lock().map_err(|_| "DB mutex poisoned")?;
         let mut stmt = conn
@@ -448,45 +501,93 @@ impl LibraryDb {
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![limit as i64], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, i64>(5)?,
-                    row.get::<_, String>(6)?,
-                ))
-            })
+            .query_map(params![limit.min(i64::MAX as usize) as i64], history_row)
             .map_err(|e| e.to_string())?;
-        let mut out = Vec::new();
-        for row in rows.flatten() {
-            let (id, source_kind, track_id, remote_id, canonical_url, played_at, payload) = row;
-            let valid = match source_kind.as_str() {
-                "local" => track_id.is_some() && remote_id.is_none(),
-                "youtube" | "youtube-music" => track_id.is_none() && remote_id.is_some(),
-                _ => false,
-            };
-            if !valid {
-                continue;
-            }
-            // Skip a row whose payload no longer parses instead of failing the whole
-            // restore: one corrupt entry must never blank the user's entire history.
-            let Ok(payload) = serde_json::from_str(&payload) else {
-                continue;
-            };
-            out.push(HistoryEntry {
-                id,
-                source_kind,
-                track_id,
-                remote_id,
-                canonical_url,
-                played_at,
-                payload,
-            });
+        Ok(decode_history_rows(rows))
+    }
+
+    /// Compatibility full-list query. SQLite's `LIMIT -1` means no row limit and still walks the
+    /// history ordering index rather than materializing an unordered table scan.
+    pub fn list_history_all(&self) -> Result<Vec<HistoryEntry>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB mutex poisoned")?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, source_kind, track_id, remote_id, canonical_url, played_at, payload
+                   FROM listening_history
+                  ORDER BY played_at DESC, id DESC LIMIT -1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], history_row).map_err(|e| e.to_string())?;
+        Ok(decode_history_rows(rows))
+    }
+
+    /// Fetches one stable keyset page. The initial max row ID is carried by each cursor so
+    /// concurrent new plays cannot shift or leak into subsequent pages.
+    pub fn list_history_page(
+        &self,
+        cursor: Option<HistoryCursor>,
+        limit: usize,
+    ) -> Result<HistoryPage, String> {
+        if limit == 0 {
+            return Err("History page size must be greater than zero".to_string());
         }
-        Ok(out)
+        let fetch_limit = i64::try_from(limit)
+            .ok()
+            .and_then(|value| value.checked_add(1))
+            .ok_or_else(|| "History page size is too large".to_string())?;
+        let conn = self.conn.lock().map_err(|_| "DB mutex poisoned")?;
+        let max_id = match &cursor {
+            Some(cursor) => cursor.max_id,
+            None => conn
+                .query_row("SELECT COALESCE(MAX(id), 0) FROM listening_history", [], |row| row.get::<_, i64>(0))
+                .map_err(|e| e.to_string())?,
+        };
+        let raw: Vec<HistoryRow> = if let Some(cursor) = &cursor {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, source_kind, track_id, remote_id, canonical_url, played_at, payload
+                       FROM listening_history
+                      WHERE id <= ?1 AND (played_at, id) < (?2, ?3)
+                      ORDER BY played_at DESC, id DESC LIMIT ?4",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![max_id, cursor.played_at, cursor.id, fetch_limit], history_row)
+                .map_err(|e| e.to_string())?;
+            let collected = rows.collect::<Result<Vec<_>, _>>();
+            collected.map_err(|e| e.to_string())?
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, source_kind, track_id, remote_id, canonical_url, played_at, payload
+                       FROM listening_history
+                      WHERE id <= ?1
+                      ORDER BY played_at DESC, id DESC LIMIT ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![max_id, fetch_limit], history_row)
+                .map_err(|e| e.to_string())?;
+            let collected = rows.collect::<Result<Vec<_>, _>>();
+            collected.map_err(|e| e.to_string())?
+        };
+        let has_more = raw.len() > limit;
+        if has_more {
+            raw.truncate(limit);
+        }
+        let next_cursor = if has_more {
+            raw.last().map(|row| HistoryCursor {
+                played_at: row.5,
+                id: row.0,
+                max_id,
+            })
+        } else {
+            None
+        };
+        Ok(HistoryPage {
+            entries: decode_history_rows(raw.into_iter().map(Ok)),
+            next_cursor,
+        })
     }
 
     pub fn clear_history(&self) -> Result<(), String> {
@@ -659,5 +760,68 @@ impl LibraryDb {
             }
         }
         tx.commit().map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::LibraryDb;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn scratch_db_path() -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock is after epoch")
+            .as_nanos();
+        std::env::temp_dir()
+            .join(format!("cadence-history-{}-{nonce}", std::process::id()))
+            .join("library.db")
+    }
+
+    #[test]
+    fn history_is_unbounded_paged_stably_and_survives_reopen() {
+        let db_path = scratch_db_path();
+        let root = db_path.parent().expect("parent directory");
+        let db = LibraryDb::open(&db_path, &root.join("missing.json")).expect("open db");
+        let count = 2_107_i64;
+        let played_at = 1_700_000_000_000_i64;
+        for _ in 0..count {
+            db.add_history_entry("local", Some(1), None, None, played_at, "{}")
+                .expect("insert history");
+        }
+
+        let mut cursor = None;
+        let mut paged_ids = Vec::new();
+        let mut inserted_while_paging = false;
+        loop {
+            let page = db
+                .list_history_page(cursor, 137)
+                .expect("fetch history page");
+            paged_ids.extend(page.entries.into_iter().map(|entry| entry.id));
+            cursor = page.next_cursor;
+            if !inserted_while_paging {
+                inserted_while_paging = true;
+                db.add_history_entry("local", Some(1), None, None, played_at, "{}")
+                    .expect("insert during pagination");
+            }
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(paged_ids.len(), count as usize);
+        assert_eq!(paged_ids.first(), Some(&count));
+        assert_eq!(paged_ids.last(), Some(&1));
+        let unique: std::collections::HashSet<_> = paged_ids.iter().copied().collect();
+        assert_eq!(unique.len(), count as usize);
+
+        drop(db);
+        let reopened = LibraryDb::open(&db_path, &root.join("missing.json")).expect("reopen db");
+        let restored = reopened.list_history_all().expect("read all history");
+        assert_eq!(restored.len(), count as usize + 1);
+        assert_eq!(restored[0].id, count + 1);
+        assert_eq!(restored.last().map(|entry| entry.id), Some(1));
+        drop(reopened);
+        std::fs::remove_dir_all(root).expect("remove scratch database");
     }
 }
