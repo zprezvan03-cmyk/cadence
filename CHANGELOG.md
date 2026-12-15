@@ -1,5 +1,17 @@
 # Changelog
 
+Branch: `arena/6e456882-cadence` (branched from `main` @ `4d531f2`)
+Date: 2026-12-10
+
+## `1.2.0-beta.2` — unlimited playback history (`4b7cacc`, `ce06dc5`)
+
+- Removed the 1,000-play retention cap and automatic pruning from the Tauri and Node SQLite stores. The no-SQLite fallback now preserves the full log in an append-only JSONL file.
+- Added stable keyset pagination with a snapshot ID boundary. The History screen loads older pages on demand; Home loads only its recent window, while Stats reads the full history when opened. Existing `history.list()` compatibility remains.
+- Kept the existing SQLite ordering index and added offscreen row rendering hints. Per-track play counts and stats calculations were not changed.
+- Verification: TypeScript typecheck and web build passed; 636 unit tests passed (excluding the machine-local API-key test). The history browser audit passed its history checks; one unrelated duplicate-panel assertion failed. Rust tests were added but could not be run locally because Cargo was unavailable.
+
+---
+
 Branch: `arena/de076361-cadence` (branched from `main` @ `4d56cbe`)
 Date: 2026-12-03
 
