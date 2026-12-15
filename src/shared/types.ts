@@ -766,6 +766,18 @@ export interface HistoryEntry {
   payload: HistoryPayload;
 }
 
+/** Stable descending keyset cursor. maxId snapshots the first page's upper ID boundary. */
+export interface HistoryCursor {
+  playedAt: number;
+  id: number;
+  maxId: number;
+}
+
+export interface HistoryPage {
+  entries: HistoryEntry[];
+  nextCursor: HistoryCursor | null;
+}
+
 interface HistoryPayloadBase {
   title: string;
   artist: string;
@@ -945,7 +957,10 @@ export interface CadenceApi {
       playedAt: number;
       payload: HistoryPayload;
     }): Promise<void>;
+    /** Full-list compatibility API; pagination-aware consumers should prefer page(). */
     list(): Promise<HistoryEntry[]>;
+    /** Fetch a stable chunk; omitting arguments starts a new snapshot at the newest row. */
+    page(cursor?: HistoryCursor, limit?: number): Promise<HistoryPage>;
     clear(): Promise<void>;
   };
   actualPlayTime?: {

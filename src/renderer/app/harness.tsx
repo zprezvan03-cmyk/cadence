@@ -329,6 +329,7 @@ function installLyricsHarnessBridge(): void {
     history: {
       add: async () => undefined,
       list: async () => [],
+      page: async () => ({ entries: [], nextCursor: null }),
       clear: async () => undefined,
     },
   };

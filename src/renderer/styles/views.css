@@ -400,6 +400,9 @@
 }
 .history-day:first-child { margin-top: 0; }
 .history-row {
+  /* Let Chromium skip offscreen row layout/paint without changing list interaction or semantics. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 52px;
   display: flex;
   align-items: center;
   gap: 13px;
@@ -408,6 +411,7 @@
   text-align: left;
   transition: background var(--dur-1) var(--ease-out);
 }
+.history-pagination { display: flex; justify-content: center; padding: 18px 8px; }
 .history-row.is-striped { background: color-mix(in srgb, var(--surface) 49%, transparent); }
 .history-row:hover { background: var(--surface-2); }
 .history-played {

@@ -17,7 +17,7 @@ use tauri::{State, WebviewWindow};
 use tokio::sync::oneshot;
 
 use crate::allowlist::MediaAllowlist;
-use crate::db::{DbMutation, DbSnapshot, LibraryDb, TrackIntelligenceRow};
+use crate::db::{DbMutation, DbSnapshot, HistoryCursor, LibraryDb, TrackIntelligenceRow};
 
 const MAX_CHUNK_READ_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SIDECAR_TEXT_BYTES: u64 = 2 * 1024 * 1024;
@@ -477,11 +477,12 @@ pub async fn cmd_history_add(
     Ok(())
 }
 
-/// Returns the most recent listening history entries, newest first. Bounded by `HISTORY_CAP`.
+/// Compatibility endpoint returning the full history newest first. Paginated consumers should use
+/// `cmd_history_page` to avoid transferring the whole database in a single IPC response.
 #[tauri::command]
 pub async fn cmd_history_list(state: State<'_, AppState>) -> Result<Vec<HistoryEntry>, String> {
     let db = Arc::clone(&state.db);
-    let rows = tauri::async_runtime::spawn_blocking(move || db.list_history(1000))
+    let rows = tauri::async_runtime::spawn_blocking(move || db.list_history_all())
         .await
         .map_err(|e| e.to_string())??;
     Ok(rows
@@ -496,6 +497,21 @@ pub async fn cmd_history_list(state: State<'_, AppState>) -> Result<Vec<HistoryE
             payload: row.payload,
         })
         .collect())
+}
+
+/// One stable page of newest-first history. The page size is a transfer batch size, not a
+/// retention or total-result cap.
+#[tauri::command]
+pub async fn cmd_history_page(
+    cursor: Option<HistoryCursor>,
+    limit: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<crate::db::HistoryPage, String> {
+    let db = Arc::clone(&state.db);
+    let page_size = limit.unwrap_or(250);
+    tauri::async_runtime::spawn_blocking(move || db.list_history_page(cursor, page_size))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Clears every listening history entry. Cannot be undone.

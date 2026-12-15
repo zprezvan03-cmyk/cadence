@@ -54,9 +54,8 @@ export function useBootstrap(): void {
     void (async () => {
       await useSettings.getState().load();
       await useLibrary.getState().refresh();
-      // Restore persistent listening history so both the History tab and the homepage's Recently
-      // Played section reconstruct from SQLite on every launch. Idempotent: safe to call again
-      // from view mounts; the store ignores duplicate loads once loaded is true.
+      // Restore the first page of persistent history during startup. Home and History can request
+      // additional pages as needed; Stats explicitly walks the full log when opened.
       await useHistory.getState().load();
       await useIntelligence.getState().load();
       if (disposed) return;

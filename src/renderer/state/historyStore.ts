@@ -19,7 +19,7 @@ import {
   historyPayloadFromMediaItem,
   trackSourceKey,
 } from "../../shared/media";
-import type { HistoryEntry, HistoryPayload, MediaItem, Track } from "../../shared/types";
+import type { HistoryCursor, HistoryEntry, HistoryPage, HistoryPayload, MediaItem, Track } from "../../shared/types";
 
 /** Client ids for optimistic entries predate the server-assigned row id. */
 let nextClientId = -1;
@@ -38,7 +38,12 @@ interface HistoryState {
   error: string | null;
   /** True once the initial load from persistent storage has been attempted at least once. */
   loaded: boolean;
+  hasMore: boolean;
+  cursor: HistoryCursor | null;
   load: (attempt?: number) => Promise<void>;
+  loadMore: () => Promise<void>;
+  loadAll: () => Promise<void>;
+  loadThrough: (cutoff: number) => Promise<void>;
   /** Record a genuine play start. Safe to call more than once per session — call sites are
    *  guarded in playerStore so a session only ever adds one row per track start. */
   add: (track: Track) => Promise<void>;
@@ -56,22 +61,42 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+async function fetchHistoryPage(cursor?: HistoryCursor | null): Promise<HistoryPage> {
+  const page = bridge.history.page;
+  if (typeof page === "function") return page(cursor ?? undefined, 250);
+  if (cursor) return { entries: [], nextCursor: null };
+  return { entries: await bridge.history.list(), nextCursor: null };
+}
+
+function mergeHistoryEntries(existing: HistoryEntry[], incoming: HistoryEntry[]): HistoryEntry[] {
+  const known = new Set(existing.map(entryKey));
+  return [
+    ...existing,
+    ...incoming.filter(entry => !known.has(entryKey(entry))),
+  ].sort((a, b) => b.playedAt - a.playedAt || b.id - a.id);
+}
+
 export const useHistory = create<HistoryState>((set, get) => ({
   entries: [],
   loading: false,
   error: null,
   loaded: false,
+  hasMore: false,
+  cursor: null,
 
   load: async (attempt = 1) => {
-    // Idempotent: once the initial load has completed, subsequent calls are no-ops.
+    // Idempotent: once the first page has loaded, subsequent calls do not restart the snapshot.
     if (get().loaded) return;
+    if (get().loading) {
+      while (get().loading) await sleep(10);
+      if (get().loaded) return;
+    }
 
     if (!hasBridge()) {
       if (attempt <= MAX_LOAD_ATTEMPTS) {
         await sleep(LOAD_RETRY_DELAY_MS * attempt);
         return void get().load(attempt + 1);
       }
-      // Bridge never became available: keep whatever entries we have, log, and stop retrying.
       console.error("[Cadence] History bridge unavailable; persisted history could not be restored.");
       set({ loaded: true, loading: false });
       return;
@@ -79,24 +104,85 @@ export const useHistory = create<HistoryState>((set, get) => ({
 
     set({ loading: true, error: null });
     try {
-      const serverEntries = await bridge.history.list();
-      // Entries added optimistically while the load was in flight are kept; anything the server
-      // already knows about is not duplicated.
-      const known = new Set(get().entries.map(entryKey));
-      const merged = [
-        ...serverEntries.filter(entry => !known.has(entryKey(entry))),
-        ...get().entries,
-      ].sort((a, b) => b.playedAt - a.playedAt || b.id - a.id);
-      set({ entries: merged, loading: false, loaded: true });
+      const page = await fetchHistoryPage();
+      set(state => ({
+        entries: mergeHistoryEntries(state.entries, page.entries),
+        cursor: page.nextCursor,
+        hasMore: page.nextCursor !== null,
+        loading: false,
+        loaded: true,
+      }));
     } catch (error) {
+      set({ loading: false });
       if (attempt <= MAX_LOAD_ATTEMPTS) {
         await sleep(LOAD_RETRY_DELAY_MS * attempt);
         return void get().load(attempt + 1);
       }
-      // Never wipe existing entries on a failed read; keep what we have and surface the error.
       const message = error instanceof Error ? error.message : String(error);
       console.error("[Cadence] Failed to restore listening history:", error);
-      set({ loading: false, error: message, loaded: true });
+      set({ error: message, loaded: true });
+    }
+  },
+
+  loadMore: async () => {
+    if (get().loading) {
+      while (get().loading) await sleep(10);
+    }
+    if (!get().loaded) await get().load();
+    const cursor = get().cursor;
+    if (!get().hasMore || !cursor || !hasBridge()) return;
+
+    set({ loading: true, error: null });
+    try {
+      const page = await fetchHistoryPage(cursor);
+      if (get().cursor !== cursor) {
+        set({ loading: false });
+        return;
+      }
+      if (page.nextCursor &&
+          page.nextCursor.maxId === cursor.maxId &&
+          page.nextCursor.playedAt === cursor.playedAt &&
+          page.nextCursor.id === cursor.id) {
+        throw new Error("History pagination cursor did not advance");
+      }
+      set(state => ({
+        entries: mergeHistoryEntries(state.entries, page.entries),
+        cursor: page.nextCursor,
+        hasMore: page.nextCursor !== null,
+        loading: false,
+      }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("[Cadence] Failed to load older history:", error);
+      set({ loading: false, error: message });
+    }
+  },
+
+  loadAll: async () => {
+    await get().load();
+    while (get().hasMore) {
+      const before = get().cursor;
+      await get().loadMore();
+      const after = get().cursor;
+      if (
+        get().error ||
+        (before && after && before.maxId === after.maxId && before.playedAt === after.playedAt && before.id === after.id)
+      ) break;
+    }
+  },
+
+  loadThrough: async cutoff => {
+    await get().load();
+    while (get().hasMore) {
+      const oldestLoadedAt = get().entries.at(-1)?.playedAt;
+      if (oldestLoadedAt !== undefined && oldestLoadedAt < cutoff) break;
+      const before = get().cursor;
+      await get().loadMore();
+      const after = get().cursor;
+      if (
+        get().error ||
+        (before && after && before.maxId === after.maxId && before.playedAt === after.playedAt && before.id === after.id)
+      ) break;
     }
   },
 
@@ -148,14 +234,14 @@ export const useHistory = create<HistoryState>((set, get) => ({
   clear: async () => {
     if (!hasBridge()) {
       // No bridge: clear locally only; persisted entries survive and will be restored on reload.
-      set({ entries: [], error: null });
+      set({ entries: [], cursor: null, hasMore: false, error: null });
       return;
     }
     try {
       await bridge.history.clear();
       // Only clear local state after the server reports success, so a failed delete never
       // destroys data that can't be recovered.
-      set({ entries: [], error: null });
+      set({ entries: [], cursor: null, hasMore: false, error: null });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error("[Cadence] Failed to clear listening history:", error);

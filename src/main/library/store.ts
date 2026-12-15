@@ -2,7 +2,7 @@
  * Cadence library database (Node `node:sqlite` + JSON document adapter over `LibraryStoreCore`).
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   emptyDatabase,
@@ -14,15 +14,17 @@ import {
   type StoredTrack,
 } from "./storeCore";
 import type {
+  HistoryCursor,
   HistoryEntry,
+  HistoryPage,
   HistoryPayload,
   RemoteHistoryPayload,
   TrackSource,
 } from "../../shared/types";
 import type { TrackIntelligenceRecord } from "../../shared/smartShuffle";
 
-/** The most history rows to keep, mirroring `HISTORY_CAP` in src-tauri/src/db.rs. */
-const HISTORY_CAP = 1000;
+/** Batch size used by cursor-based history reads; this is not a retention cap. */
+export const HISTORY_PAGE_SIZE = 250;
 
 function historySourceFromColumns(
   sourceKind: string,
@@ -82,6 +84,69 @@ function normalizeHistoryPayload(
     playbackMechanism: "remote-provider",
     fetchedAt: remote?.fetchedAt ?? playedAt,
   };
+}
+
+type HistoryDbRow = {
+  id: number;
+  source_kind: string;
+  track_id: number | null;
+  remote_id: string | null;
+  canonical_url: string | null;
+  played_at: number;
+  payload: string;
+};
+
+function decodeHistoryRows(rows: HistoryDbRow[]): HistoryEntry[] {
+  const entries: HistoryEntry[] = [];
+  for (const row of rows) {
+    try {
+      const source = historySourceFromColumns(
+        row.source_kind,
+        row.track_id,
+        row.remote_id,
+        row.canonical_url
+      );
+      if (!source) continue;
+      const rawPayload = JSON.parse(row.payload) as HistoryPayload & {
+        trackId?: number;
+        path?: string;
+      };
+      entries.push({
+        id: row.id,
+        source,
+        playedAt: row.played_at,
+        payload: normalizeHistoryPayload(rawPayload, source, row.played_at),
+      });
+    } catch {
+      // One corrupt payload must not blank the rest of the history.
+    }
+  }
+  return entries;
+}
+
+function readHistoryJsonLines(path: string): HistoryEntry[] {
+  if (!existsSync(path)) return [];
+  const entries: HistoryEntry[] = [];
+  try {
+    for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const value = JSON.parse(line) as HistoryEntry;
+        if (
+          Number.isSafeInteger(value.id) &&
+          Number.isFinite(value.playedAt) &&
+          value.source &&
+          value.payload &&
+          (value.source.kind === "local" || value.source.kind === "youtube" || value.source.kind === "youtube-music")
+        ) entries.push(value);
+      } catch {
+        // Skip a malformed line without discarding adjacent valid plays.
+      }
+    }
+  } catch (error) {
+    console.error("[Cadence] Failed to read JSON history:", error);
+  }
+  return entries.sort((a, b) => b.playedAt - a.playedAt || b.id - a.id);
 }
 
 export type { StoredTrack, NewTrack };
@@ -159,8 +224,9 @@ function loadInitialJson(jsonPath: string): DatabaseShape {
 export class LibraryStore extends LibraryStoreCore {
   /** Live SQLite handle for history writes (null on the JSON fallback engine). */
   private sqliteDb: SqliteDatabase | null = null;
-  /** Session-only history when SQLite is unavailable (JSON fallback engine). */
+  /** History rows loaded from/appended to the durable JSON fallback when SQLite is unavailable. */
   private memoryHistory: HistoryEntry[] = [];
+  private historyJsonLinesPath = "";
   /** Session-only intelligence map when SQLite is unavailable (JSON fallback engine). */
   private memoryIntelligence = new Map<string, TrackIntelligenceRecord>();
 
@@ -345,13 +411,14 @@ export class LibraryStore extends LibraryStoreCore {
 
     super(artworkDirectory, mediaUrl, adapter, initialData);
     this.sqliteDb = sqlite;
+    this.historyJsonLinesPath = join(dirname(dbPath), "listening-history.jsonl");
+    if (!sqlite) this.memoryHistory = readHistoryJsonLines(this.historyJsonLinesPath);
   }
 
   /**
-   * Listening history, mirroring `LibraryDb::{add_history_entry,list_history,clear_history}`
-   * (src-tauri/src/db.rs) against the same `listening_history` table, so the browser
-   * harnesses exercise the real persistence semantics: transactional insert, prune to the
-   * newest HISTORY_CAP rows, corrupt-payload rows skipped on read.
+   * Listening history, mirroring `LibraryDb` in src-tauri/src/db.rs against the same
+   * `listening_history` table. Rows are retained without a count cap; paginated reads use
+   * stable play-time/row-ID keyset cursors.
    */
   addHistoryEntry(source: TrackSource, playedAt: number, payload: HistoryPayload): HistoryEntry {
     if (!this.sqliteDb) {
@@ -361,7 +428,12 @@ export class LibraryStore extends LibraryStoreCore {
         playedAt,
         payload,
       };
-      this.memoryHistory = [entry, ...this.memoryHistory].slice(0, HISTORY_CAP);
+      this.memoryHistory = [entry, ...this.memoryHistory];
+      try {
+        appendFileSync(this.historyJsonLinesPath, `${JSON.stringify(entry)}\n`, "utf8");
+      } catch (error) {
+        console.error("[Cadence] Failed to persist JSON history:", error);
+      }
       return entry;
     }
     const db = this.sqliteDb;
@@ -379,11 +451,6 @@ export class LibraryStore extends LibraryStoreCore {
           playedAt,
           JSON.stringify(payload)
         ) as { lastInsertRowid?: number | bigint };
-      db.prepare(
-        `DELETE FROM listening_history WHERE id NOT IN (
-           SELECT id FROM listening_history ORDER BY played_at DESC, id DESC LIMIT ?
-         )`
-      ).run(HISTORY_CAP);
       db.exec("COMMIT");
       return { id: Number(result.lastInsertRowid ?? 0), source, playedAt, payload };
     } catch (error) {
@@ -392,51 +459,90 @@ export class LibraryStore extends LibraryStoreCore {
     }
   }
 
-  listHistory(limit = HISTORY_CAP): HistoryEntry[] {
-    if (!this.sqliteDb) return [...this.memoryHistory];
-    const rows = this.sqliteDb
-      .prepare(
-        "SELECT id, source_kind, track_id, remote_id, canonical_url, played_at, payload FROM listening_history ORDER BY played_at DESC, id DESC LIMIT ?"
-      )
-      .all(limit) as Array<{
-      id: number;
-      source_kind: string;
-      track_id: number | null;
-      remote_id: string | null;
-      canonical_url: string | null;
-      played_at: number;
-      payload: string;
-    }>;
-    const entries: HistoryEntry[] = [];
-    for (const row of rows) {
-      try {
-        const source = historySourceFromColumns(
-          row.source_kind,
-          row.track_id,
-          row.remote_id,
-          row.canonical_url
-        );
-        if (!source) continue;
-        const rawPayload = JSON.parse(row.payload) as HistoryPayload & {
-          trackId?: number;
-          path?: string;
-        };
-        entries.push({
-          id: row.id,
-          source,
-          playedAt: row.played_at,
-          payload: normalizeHistoryPayload(rawPayload, source, row.played_at),
-        });
-      } catch {
-        /* skip corrupt row: one bad payload must never blank the whole history */
-      }
+  /** Full newest-first list for compatibility; provide a limit only when intentionally requested. */
+  listHistory(limit?: number): HistoryEntry[] {
+    if (!this.sqliteDb) {
+      const entries = [...this.memoryHistory].sort(
+        (a, b) => b.playedAt - a.playedAt || b.id - a.id
+      );
+      return limit === undefined ? entries : entries.slice(0, Math.max(0, limit));
     }
-    return entries;
+    const query = limit === undefined
+      ? "SELECT id, source_kind, track_id, remote_id, canonical_url, played_at, payload FROM listening_history ORDER BY played_at DESC, id DESC"
+      : "SELECT id, source_kind, track_id, remote_id, canonical_url, played_at, payload FROM listening_history ORDER BY played_at DESC, id DESC LIMIT ?";
+    const rows = this.sqliteDb.prepare(query).all(
+      ...(limit === undefined ? [] : [Math.max(0, Math.floor(limit))])
+    ) as HistoryDbRow[];
+    return decodeHistoryRows(rows);
+  }
+
+  /** Fetch one stable page, using the same cursor contract as the Tauri/SQLite backend. */
+  listHistoryPage(
+    cursor?: HistoryCursor | null,
+    limit = HISTORY_PAGE_SIZE
+  ): HistoryPage {
+    if (!Number.isSafeInteger(limit) || limit <= 0) {
+      throw new Error("History page size must be a positive safe integer");
+    }
+    const maxId = cursor?.maxId ?? (this.sqliteDb
+      ? Number((this.sqliteDb.prepare("SELECT COALESCE(MAX(id), 0) AS max_id FROM listening_history").get() as { max_id: number }).max_id)
+      : this.memoryHistory.reduce((max, entry) => Math.max(max, entry.id), 0));
+
+    let rows: HistoryDbRow[];
+    if (this.sqliteDb) {
+      const statement = cursor
+        ? this.sqliteDb.prepare(
+            `SELECT id, source_kind, track_id, remote_id, canonical_url, played_at, payload
+               FROM listening_history
+              WHERE id <= ? AND (played_at, id) < (?, ?)
+              ORDER BY played_at DESC, id DESC LIMIT ?`
+          )
+        : this.sqliteDb.prepare(
+            `SELECT id, source_kind, track_id, remote_id, canonical_url, played_at, payload
+               FROM listening_history
+              WHERE id <= ?
+              ORDER BY played_at DESC, id DESC LIMIT ?`
+          );
+      rows = (cursor
+        ? statement.all(maxId, cursor.playedAt, cursor.id, limit + 1)
+        : statement.all(maxId, limit + 1)) as HistoryDbRow[];
+    } else {
+      rows = this.memoryHistory
+        .filter(entry => entry.id <= maxId && (!cursor ||
+          entry.playedAt < cursor.playedAt ||
+          (entry.playedAt === cursor.playedAt && entry.id < cursor.id)))
+        .sort((a, b) => b.playedAt - a.playedAt || b.id - a.id)
+        .slice(0, limit + 1)
+        .map(entry => ({
+          id: entry.id,
+          source_kind: entry.source.kind,
+          track_id: entry.source.kind === "local" ? entry.source.trackId : null,
+          remote_id: entry.source.kind === "local" ? null : entry.source.remoteId,
+          canonical_url: entry.source.kind === "local" ? null : entry.source.canonicalUrl,
+          played_at: entry.playedAt,
+          payload: JSON.stringify(entry.payload),
+        }));
+    }
+
+    const hasMore = rows.length > limit;
+    if (hasMore) rows = rows.slice(0, limit);
+    const last = rows.at(-1);
+    return {
+      entries: decodeHistoryRows(rows),
+      nextCursor: hasMore && last
+        ? { playedAt: last.played_at, id: last.id, maxId }
+        : null,
+    };
   }
 
   clearHistory(): void {
     if (!this.sqliteDb) {
       this.memoryHistory = [];
+      try {
+        writeFileSync(this.historyJsonLinesPath, "", "utf8");
+      } catch (error) {
+        console.error("[Cadence] Failed to clear JSON history:", error);
+      }
       return;
     }
     this.sqliteDb.prepare("DELETE FROM listening_history").run();

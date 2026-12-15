@@ -6,6 +6,7 @@ import { LibraryStore } from "../../src/main/library/store";
 import { scanLibrary } from "../../src/main/library/scanner";
 import { AUDIO_EXTENSIONS, isAudioFile, readTrackMetadata } from "../../src/main/library/metadata";
 import { historyPayloadFromMediaItem } from "../../src/shared/media";
+import type { HistoryCursor } from "../../src/shared/types";
 
 const fixtures = resolve(import.meta.dirname, "../../.artifacts/fixtures/formats");
 const musicDir = join(tmpdir(), "cadence-library-fixtures");
@@ -249,6 +250,109 @@ describe("library store", () => {
     expect(history[0].payload).not.toHaveProperty("trackId");
     expect(history[0].payload).not.toHaveProperty("path");
     expect(history[1].source).toEqual({ kind: "local", trackId: track.id });
+  });
+
+  it("retains more than 1,000 SQLite history rows across cursor pages and reopen", () => {
+    const dbPath = join(workDir, "unbounded-history.db");
+    const historyStore = new LibraryStore(dbPath, join(workDir, "history-artwork"), mediaUrl);
+    const playedAt = 1_700_000_000_000;
+    const count = 2_107;
+    for (let index = 0; index < count; index += 1) {
+      const trackId = (index % 50) + 1;
+      historyStore.addHistoryEntry(
+        { kind: "local", trackId },
+        playedAt,
+        {
+          source: { kind: "local", trackId },
+          trackId,
+          path: `/music/${index}.mp3`,
+          title: `History ${index}`,
+          artist: "Test Artist",
+          albumArtist: "Test Artist",
+          album: "Test Album",
+          artworkUrl: null,
+          duration: 100,
+        },
+      );
+    }
+
+    const allPages = [];
+    let cursor: HistoryCursor | undefined;
+    let insertedDuringPaging = false;
+    do {
+      const page = historyStore.listHistoryPage(cursor, 137);
+      allPages.push(...page.entries);
+      cursor = page.nextCursor ?? undefined;
+      if (!insertedDuringPaging) {
+        insertedDuringPaging = true;
+        const trackId = 1;
+        historyStore.addHistoryEntry(
+          { kind: "local", trackId },
+          playedAt,
+          {
+            source: { kind: "local", trackId },
+            trackId,
+            path: "/music/concurrent.mp3",
+            title: "Added while paging",
+            artist: "Test Artist",
+            albumArtist: "Test Artist",
+            album: "Test Album",
+            artworkUrl: null,
+            duration: 100,
+          },
+        );
+      }
+    } while (cursor);
+    expect(allPages).toHaveLength(count);
+    expect(new Set(allPages.map(entry => entry.id)).size).toBe(count);
+    expect(allPages[0].id).toBe(count);
+    expect(allPages.at(-1)?.id).toBe(1);
+
+    const reopened = new LibraryStore(dbPath, join(workDir, "history-artwork-reopen"), mediaUrl);
+    const restored = reopened.listHistory();
+    expect(restored).toHaveLength(count + 1);
+    expect(restored[0].payload.title).toBe("Added while paging");
+    expect(restored.at(-1)?.id).toBe(1);
+  });
+
+  it("does not truncate history in the no-SQLite fallback", () => {
+    const fallback = new LibraryStore(
+      join(workDir, "fallback-history.db"),
+      join(workDir, "fallback-artwork"),
+      mediaUrl,
+      { disableSqlite: true },
+    );
+    const count = 1_105;
+    for (let index = 0; index < count; index += 1) {
+      const trackId = 1;
+      fallback.addHistoryEntry(
+        { kind: "local", trackId },
+        index,
+        {
+          source: { kind: "local", trackId },
+          trackId,
+          path: "/music/song.mp3",
+          title: `Fallback ${index}`,
+          artist: "Test Artist",
+          albumArtist: "Test Artist",
+          album: "Test Album",
+          artworkUrl: null,
+          duration: 100,
+        },
+      );
+    }
+    expect(fallback.listHistory()).toHaveLength(count);
+    expect(fallback.listHistoryPage(undefined, 137).entries).toHaveLength(137);
+    expect(fallback.listHistory().at(-1)?.playedAt).toBe(0);
+
+    const reopenedFallback = new LibraryStore(
+      join(workDir, "fallback-history.db"),
+      join(workDir, "fallback-artwork-reopen"),
+      mediaUrl,
+      { disableSqlite: true },
+    );
+    expect(reopenedFallback.listHistory()).toHaveLength(count);
+    expect(reopenedFallback.listHistory().at(-1)?.playedAt).toBe(0);
   });
 
   it("manages playlist contents and ordering", () => {
