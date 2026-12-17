@@ -105,6 +105,11 @@ export async function scanLibraryCore(
           if (existing.hasSidecarLyrics !== file.hasSidecarLyrics) {
             store.setSidecarLyricsFlag(existing.id, file.hasSidecarLyrics);
           }
+          // The walk is authoritative for sidecar videos: an MV/animated cover added (or
+          // removed) beside an unchanged audio file must take effect without a tag re-read.
+          if (existing.mvPath !== file.mvPath || existing.animatedArtPath !== file.animatedArtPath) {
+            store.setSidecarVideoPaths(existing.id, file.mvPath, file.animatedArtPath);
+          }
           if (progress.filesProcessed % 25 === 0) emit();
           continue;
         }
@@ -117,8 +122,8 @@ export async function scanLibraryCore(
           // never to a user-chosen custom cover, which lives in the metadata override patch.
           artworkFile:
             parsed.artworkFile ?? existing?.metadataOverride?.original.artworkFile ?? existing?.artworkFile ?? null,
-          animatedArtPath: parsed.animatedArtPath ?? existing?.animatedArtPath ?? null,
-          mvPath: parsed.mvPath ?? existing?.mvPath ?? null,
+          animatedArtPath: parsed.animatedArtPath ?? file.animatedArtPath ?? existing?.animatedArtPath ?? null,
+          mvPath: parsed.mvPath ?? file.mvPath ?? existing?.mvPath ?? null,
           accentColor: existing?.accentColor ?? null,
         });
         if (result.inserted) added += 1;

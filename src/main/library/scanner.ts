@@ -9,7 +9,7 @@
 import { promises as fs } from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { LibraryScanResult, ScanProgress } from "../../shared/types";
-import { animatedArtCandidates, isAudioFile, findSidecarLyrics, mvCandidates, readTrackMetadata } from "./metadata";
+import { animatedArtCandidates, isAudioFile, findAnimatedArt, findMv, findSidecarLyrics, mvCandidates, readTrackMetadata } from "./metadata";
 import type { LibraryStore } from "./store";
 
 const SKIP_DIRECTORIES = new Set([
@@ -144,6 +144,13 @@ export async function scanLibrary(store: LibraryStore, options: ScanOptions): Pr
           progress.filesProcessed += 1;
           if (existing.hasSidecarLyrics !== (findSidecarLyrics(path) !== null)) {
             store.setSidecarLyricsFlag(existing.id, findSidecarLyrics(path) !== null);
+          }
+          // Sidecar videos beside an unchanged audio file: refresh (or clear) the association
+          // from the filesystem so a newly added MV is detected on rescan.
+          const mvPath = findMv(path);
+          const animatedArtPath = findAnimatedArt(path);
+          if (existing.mvPath !== mvPath || existing.animatedArtPath !== animatedArtPath) {
+            store.setSidecarVideoPaths(existing.id, mvPath, animatedArtPath);
           }
           if (progress.filesProcessed % 25 === 0) emit();
           continue;

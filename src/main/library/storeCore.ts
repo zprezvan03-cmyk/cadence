@@ -359,6 +359,21 @@ export class LibraryStoreCore {
     this.markDirty();
   }
 
+  /**
+   * Refreshes the sidecar *video* associations (music video / animated cover) without re-reading
+   * the audio tags. The scanner's unchanged-file fast path uses this so an MV added beside an
+   * already-indexed track is picked up (and a removed one cleared) on rescan.
+   */
+  setSidecarVideoPaths(id: number, mvPath: string | null, animatedArtPath: string | null): void {
+    const track = this.getTrack(id);
+    if (!track) return;
+    if (track.mvPath === mvPath && track.animatedArtPath === animatedArtPath) return;
+    track.mvPath = mvPath;
+    track.animatedArtPath = animatedArtPath;
+    this.persistTrack(track);
+    this.markDirty();
+  }
+
   setFavorite(id: number, favorite: boolean): void {
     const track = this.getTrack(id);
     if (!track) return;

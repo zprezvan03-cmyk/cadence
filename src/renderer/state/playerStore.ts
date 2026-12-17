@@ -233,6 +233,21 @@ export function pruneSessionQueue(
 }
 
 let loadToken = 0;
+/**
+ * The in-flight dual-deck transition, if any. A gapless/crossfade cut is started ~0.35 s before
+ * the outgoing track ends, so the outgoing element's `ended` event can fire while promotion is
+ * still awaiting the incoming deck's first samples. `handleEnded` awaits this instead of racing
+ * a legacy load (which would bump the engine generations, cancel the cut, and reload the next
+ * track from scratch on the active deck — an audible gap).
+ */
+let pendingTransition: { fromPosition: number; promise: Promise<boolean> } | null = null;
+/**
+ * Queue head (`orderPosition:trackId`) whose standby deck was already warmed for a gapless
+ * cut, so the 10 Hz clock arms the warm-up once per track instead of every tick. Cleared
+ * whenever the clock observes the track near zero (same condition as the transition guard)
+ * and on every legacy load.
+ */
+let preparedGaplessKey: string | null = null;
 let lastPositionPersistAt = 0;
 let occurrenceCounter = 0;
 const transitionGuard = new TransitionGuard();
@@ -589,6 +604,7 @@ export const usePlayer = create<PlayerState>()((set, get) => {
     if (!track) return;
     const token = ++loadToken;
     transitionGuard.reset();
+    preparedGaplessKey = null;
     set({
       playbackMechanism: "local-file",
       duration: track.duration,
@@ -649,36 +665,45 @@ export const usePlayer = create<PlayerState>()((set, get) => {
   ): Promise<boolean> => {
     const target = trackAtPosition(get(), position);
     if (!target) return false;
+    const fromPosition = get().orderPosition;
     const token = ++loadToken;
-    const started = await audioEngine.transitionTo(target.track, {
-      fadeSeconds,
-      gain: replayGainForTrack(target.track),
-    });
-    if (!started || token !== loadToken) return false;
+    const run = (async (): Promise<boolean> => {
+      const started = await audioEngine.transitionTo(target.track, {
+        fadeSeconds,
+        gain: replayGainForTrack(target.track),
+      });
+      if (!started || token !== loadToken) return false;
 
-    const current = get();
-    set({
-      orderPosition: position,
-      position: 0,
-      duration: target.track.duration,
-      error: null,
-      ended: false,
-      playbackMechanism: "local-file",
-      remoteStatus: "idle",
-      remoteError: null,
-    });
-    audioEngine.setVolume(current.volume);
-    audioEngine.setMuted(current.muted);
-    audioEngine.setRate(current.rate);
-    if (!audioEngine.paused && !audioEngine.element.error) {
-      recordStartedTrack(
-        target.trackId,
-        target.track,
-        target.entry.occurrenceId,
-      );
+      const current = get();
+      set({
+        orderPosition: position,
+        position: 0,
+        duration: target.track.duration,
+        error: null,
+        ended: false,
+        playbackMechanism: "local-file",
+        remoteStatus: "idle",
+        remoteError: null,
+      });
+      audioEngine.setVolume(current.volume);
+      audioEngine.setMuted(current.muted);
+      audioEngine.setRate(current.rate);
+      if (!audioEngine.paused && !audioEngine.element.error) {
+        recordStartedTrack(
+          target.trackId,
+          target.track,
+          target.entry.occurrenceId,
+        );
+      }
+      after();
+      return true;
+    })();
+    pendingTransition = { fromPosition, promise: run };
+    try {
+      return await run;
+    } finally {
+      if (pendingTransition?.promise === run) pendingTransition = null;
     }
-    after();
-    return true;
   };
 
   const goToPosition = async (
@@ -1402,6 +1427,17 @@ export const usePlayer = create<PlayerState>()((set, get) => {
     handleEnded: async () => {
       const current = currentQueueEntry(get());
       if (!current || current.item.source.kind !== "local") return;
+      const pending = pendingTransition;
+      if (pending) {
+        // The outgoing track ended while a gapless/crossfade promotion is still landing.
+        // Let that cut finish instead of starting a competing legacy load; if it fails (or
+        // the user/another action already moved the queue), only fall back when this queue
+        // head is still the track that ended.
+        const started = await pending.promise.catch(() => false);
+        if (started) return;
+        if (get().orderPosition !== pending.fromPosition) return;
+        if (currentQueueEntry(get())?.occurrenceId !== current.occurrenceId) return;
+      }
       await get().next(true);
     },
 
@@ -1410,6 +1446,7 @@ export const usePlayer = create<PlayerState>()((set, get) => {
       if (current && current.item.source.kind !== "local") return;
       set({ position, duration, buffered });
       transitionGuard.observe(position);
+      if (position < 1) preparedGaplessKey = null;
 
       const state = get();
       const telemetryEvent = telemetryTracker.observeTick(
@@ -1431,6 +1468,26 @@ export const usePlayer = create<PlayerState>()((set, get) => {
           state.repeat,
           1,
         );
+        const nextResolved =
+          !advance.exhausted && !advance.restart
+            ? trackAtPosition(state, advance.position)
+            : null;
+        // Warm the standby deck a few seconds before the end so the gapless cut starts from
+        // a hot pipeline. This also covers gapless being enabled mid-track, which the
+        // track-start preload cannot know about. Armed once per queue head.
+        if (
+          audio.gaplessPlayback &&
+          nextResolved &&
+          duration > 0 &&
+          duration - position <= 2.5 &&
+          duration - position > 0
+        ) {
+          const prepKey = `${state.orderPosition}:${currentTrackId(state) ?? "none"}`;
+          if (preparedGaplessKey !== prepKey) {
+            preparedGaplessKey = prepKey;
+            void audioEngine.prepareTransition(nextResolved.track);
+          }
+        }
         const decision = decideTransition({
           isPlaying: state.isPlaying && !audioEngine.paused,
           position,
@@ -1438,10 +1495,7 @@ export const usePlayer = create<PlayerState>()((set, get) => {
           crossfadeSeconds: audio.crossfadeSeconds,
           gaplessPlayback: audio.gaplessPlayback,
           repeat: state.repeat,
-          hasNext:
-            !advance.exhausted &&
-            !advance.restart &&
-            trackAtPosition(state, advance.position) !== null,
+          hasNext: nextResolved !== null,
         });
         if (decision.kind !== "none") {
           const key = `${state.orderPosition}:${currentTrackId(state) ?? "none"}`;

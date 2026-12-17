@@ -5,7 +5,7 @@
 
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Disc3, Minimize2, Music4, RefreshCw, Search } from "lucide-react";
-import { trackSourceKey } from "../../../shared/media";
+import { localTrackPathKey, trackSourceKey } from "../../../shared/media";
 import type { AppSettings, MediaItem, NowPlayingLayoutMode, NowPlayingProfile, Track } from "../../../shared/types";
 import { DEFAULT_PROVIDER_ORDER } from "../../../shared/upstream/better-lyrics/constants";
 import {
@@ -64,9 +64,16 @@ export function LyricsView({ track, item, playing, fullscreen, onExit, onOpenLyr
   const isRemote = Boolean(item && item.source.kind !== "local");
   const itemIdentity = item ? trackSourceKey(item.source) : null;
   const mvSettings = settings?.mvBackground;
+  // Manual override first: path-keyed binding (survives track re-indexing), then the legacy
+  // id-keyed binding, then the auto-detected sidecar. `track` is null for remote items.
+  const mvBinding =
+    mvSettings?.bindings &&
+    ((track?.path ? mvSettings.bindings[localTrackPathKey(track.path)] : undefined) ||
+      (itemIdentity ? mvSettings.bindings[itemIdentity] : undefined) ||
+      undefined);
   const mvUrl =
     Boolean(item) && mvSettings?.enabled
-      ? (itemIdentity && mvSettings.bindings[itemIdentity]) || (track?.mvUrl ?? null)
+      ? mvBinding || (track?.mvUrl ?? null)
       : null;
   const mvErrorUrls = useRef(new Set<string>());
   const viewRef = useRef<HTMLDivElement | null>(null);
@@ -271,10 +278,14 @@ export function LyricsView({ track, item, playing, fullscreen, onExit, onOpenLyr
       try {
         const picked = await window.cadence.app.chooseMvFile(track?.id ?? 0);
         if (picked.canceled || !picked.url) return;
+        // Store under both the legacy id key and the stable path key so the override is
+        // restored after a restart even if this track is ever re-indexed under a new id.
+        const bindings = { ...(mvSettings?.bindings ?? {}), [itemIdentity]: picked.url };
+        if (track?.path) bindings[localTrackPathKey(track.path)] = picked.url;
         await patchSettings({
           mvBackground: {
             enabled: true,
-            bindings: { ...(mvSettings?.bindings ?? {}), [itemIdentity]: picked.url },
+            bindings,
           },
         });
         mvErrorUrls.current.delete(picked.url);
@@ -283,7 +294,7 @@ export function LyricsView({ track, item, playing, fullscreen, onExit, onOpenLyr
         flash("Could not set the music video");
       }
     })();
-  }, [flash, itemIdentity, mvSettings?.bindings, patchSettings, track?.id]);
+  }, [flash, itemIdentity, mvSettings?.bindings, patchSettings, track?.id, track?.path]);
 
   // Stable identity so the dock's debounced YouTube lookup doesn't reset on unrelated re-renders.
   const handleResolveYouTube = useCallback(

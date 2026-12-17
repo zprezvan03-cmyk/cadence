@@ -35,7 +35,9 @@ import { mvCandidates as mvCandidatesCore } from "../../src/main/library/metadat
 import { scanLibrary } from "../../src/main/library/scanner";
 import { installTauriBridge } from "../../src/tauri/bridge";
 import { setRuntimeFetch } from "../../src/main/lyrics/http";
-import { emptyDatabase, type StoredTrack } from "../../src/main/library/storeCore";
+import { emptyDatabase, LibraryStoreCore, type StoredTrack } from "../../src/main/library/storeCore";
+import { scanLibraryCore } from "../../src/main/library/scannerCore";
+import type { ParsedTrack } from "../../src/main/library/metadataCore";
 import { DEFAULT_PROVIDER_ORDER } from "../../src/shared/upstream/better-lyrics/constants";
 import type { LyricsCandidate } from "../../src/shared/types";
 
@@ -598,5 +600,93 @@ describe("music-video sidecar discovery", () => {
     const tracks = store.getTracks();
     expect(tracks).toHaveLength(1);
     expect(tracks[0].mvPath).toBe(join(dirname(audioPath), "Song-mv.mp4"));
+  });
+
+  it("detects an MV added beside an already-scanned track on rescan (legacy scanner)", async () => {
+    const { dir, audioPath } = makeMvFixture([]);
+    const store = new LibraryStore(join(dir, "library.db"), join(dir, "artwork"), path => `media://${path}`, {
+      disableSqlite: true,
+    });
+    await scanLibrary(store, { folders: [dir] });
+    expect(store.getTracks()).toHaveLength(1);
+    expect(store.getTracks()[0].mvPath).toBeNull();
+
+    // The audio file itself is untouched, so the rescan takes the unchanged-file fast path —
+    // the sidecar association must still be refreshed from the filesystem.
+    writeFileSync(join(dir, "Song-mv.mp4"), "video", "utf8");
+    await scanLibrary(store, { folders: [dir] });
+    expect(store.getTracks()[0].mvPath).toBe(join(dir, "Song-mv.mp4"));
+
+    rmSync(join(dir, "Song-mv.mp4"));
+    await scanLibrary(store, { folders: [dir] });
+    expect(store.getTracks()[0].mvPath).toBeNull();
+  });
+
+  it("detects an MV added beside an unchanged track on rescan (Tauri core scanner)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cadence-mv-core-"));
+    dirs.push(dir);
+    const audioPath = join(dir, "Song.flac");
+    const mvPath = join(dir, "Song-mv.mp4");
+    const store = new LibraryStoreCore(join(dir, "artwork"), path => `media://${path}`, {
+      engine: "json",
+      writeThrough: false,
+    });
+    let walkedMvPath: string | null = null;
+    const parsed: ParsedTrack = {
+      path: audioPath,
+      title: "Song",
+      artist: "Artist",
+      albumArtist: "Artist",
+      album: "Album",
+      genre: "",
+      year: null,
+      trackNo: null,
+      discNo: null,
+      duration: 60,
+      bitrate: null,
+      sampleRate: null,
+      channels: 2,
+      codec: "FLAC",
+      container: "flac",
+      fileSize: 10,
+      mtimeMs: 5,
+      artworkFile: null,
+      animatedArtPath: null,
+      mvPath: null,
+      embeddedLyrics: null,
+      hasSidecarLyrics: false,
+      playable: true,
+      replayGainTrackDb: null,
+      replayGainAlbumDb: null,
+      replayGainTrackPeak: null,
+      replayGainAlbumPeak: null,
+    };
+    const io = {
+      walkFolders: async () => ({
+        files: [
+          {
+            path: audioPath,
+            size: 10,
+            mtimeMs: 5,
+            hasSidecarLyrics: false,
+            animatedArtPath: null,
+            mvPath: walkedMvPath,
+          },
+        ],
+        errors: [],
+      }),
+      parseTrack: async () => ({ ...parsed, mvPath: walkedMvPath }),
+    };
+
+    await scanLibraryCore(store, { folders: [dir] }, io);
+    expect(store.getTrackByPath(audioPath)?.mvPath).toBeNull();
+
+    walkedMvPath = mvPath;
+    await scanLibraryCore(store, { folders: [dir] }, io);
+    expect(store.getTrackByPath(audioPath)?.mvPath).toBe(mvPath);
+
+    walkedMvPath = null;
+    await scanLibraryCore(store, { folders: [dir] }, io);
+    expect(store.getTrackByPath(audioPath)?.mvPath).toBeNull();
   });
 });

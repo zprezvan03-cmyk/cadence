@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { AudioLines, ChevronDown, ChevronUp, Clapperboard, Database, FolderMinus, FolderPlus, Info, Keyboard, Library, Mic2, Palette, RefreshCw, RotateCcw, SlidersHorizontal, Stethoscope, Trash2 } from "lucide-react";
 import type { AppInfo, AppSettings, EqualizerSettings, ReplayGainMode, ShaderSettings } from "../../../shared/types";
-import { trackSourceKey } from "../../../shared/media";
+import { localTrackPathKey, trackSourceKey } from "../../../shared/media";
 import { fontOption, fontStack, normalizeFontId } from "../../../shared/fonts";
 import { useSystemFonts } from "../../state/fontsStore";
 import { MarqueeText } from "../../components/MarqueeText";
@@ -194,7 +194,9 @@ export function SettingsView() {
   const currentTrackId = currentItem?.source.kind === "local" ? currentItem.source.trackId : null;
   const currentTrack = currentTrackId === null ? null : tracksById.get(currentTrackId) ?? null;
   const mvSourceKey = currentItem ? trackSourceKey(currentItem.source) : null;
-  const mvBinding = mvSourceKey ? settings.mvBackground.bindings[mvSourceKey] : undefined;
+  const mvBinding =
+    (currentTrack?.path ? settings.mvBackground.bindings[localTrackPathKey(currentTrack.path)] : undefined) ||
+    (mvSourceKey ? settings.mvBackground.bindings[mvSourceKey] : undefined);
   const mvStatus = mvBinding
     ? "Manual override"
     : currentTrack?.mvUrl
@@ -450,9 +452,12 @@ export function SettingsView() {
                     try {
                       const picked = await window.cadence.app.chooseMvFile(currentTrackId);
                       if (picked.canceled || !picked.url) return;
+                      // Dual-write legacy id key + stable path key (see LyricsView).
+                      const bindings = { ...settings.mvBackground.bindings, [mvSourceKey]: picked.url };
+                      if (currentTrack?.path) bindings[localTrackPathKey(currentTrack.path)] = picked.url;
                       await patchSettings({
                         mvBackground: {
-                          bindings: { ...settings.mvBackground.bindings, [mvSourceKey]: picked.url },
+                          bindings,
                         },
                       });
                       showToast("Music video set for this track");
@@ -470,8 +475,11 @@ export function SettingsView() {
                     aria-label="Clear MV override"
                     onClick={() => {
                       if (!mvSourceKey) return;
-                      const bindings = { ...settings.mvBackground.bindings };
-                      delete bindings[mvSourceKey];
+                      // The host deep-merges patches, so omitting a key would resurrect the
+                      // binding on restart. An empty value is dropped by settings
+                      // normalization — the supported tombstone for removing a binding.
+                      const bindings: Record<string, string> = { ...settings.mvBackground.bindings, [mvSourceKey]: "" };
+                      if (currentTrack?.path) bindings[localTrackPathKey(currentTrack.path)] = "";
                       patchMv({ bindings });
                     }}
                   >

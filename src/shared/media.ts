@@ -20,6 +20,17 @@ export function trackSourceKey(source: TrackSource): string {
   return source.kind === "local" ? `local:${source.trackId}` : `${source.kind}:${source.remoteId}`;
 }
 
+/**
+ * Stable key for a local track's file path, used for per-track settings that must survive
+ * library re-indexing. Numeric track ids are stable while a row lives, but a track that is
+ * removed (stale scan, offline drive) and later re-added gets a new id — and a deleted
+ * highest id can even be reused after a restart — which would orphan id-keyed bindings
+ * such as manual music-video overrides. The path does not have that failure mode.
+ */
+export function localTrackPathKey(path: string): string {
+  return `local-path:${path}`;
+}
+
 export function mediaItemKey(item: MediaItem): string {
   return trackSourceKey(item.source);
 }

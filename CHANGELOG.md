@@ -1,5 +1,19 @@
 # Changelog
 
+Branch: `feat/ui-3`
+Date: 2026-12-17
+
+## fix(playback,mv): gapless cuts, rescan MV detection, manual MV restore across restarts
+
+- Gapless playback: the dual-deck cut raced the outgoing track's natural `ended` event — a legacy reload starting underneath an in-flight promotion cancelled it and reloaded the next track from scratch, leaving the audible gap the preload was meant to close. `handleEnded` now lets a pending transition settle first and only falls back when the cut genuinely failed; the engine no longer forces a seek-to-zero on an already-parked standby deck and accepts `HAVE_CURRENT_DATA` as ready instead of waiting for a possibly-missed `canplay`.
+- Gapless warm-up: ~2.5 s before the end, the standby deck is briefly played muted, rewound to a ready-at-zero state, and the audible start is then timed to land on the outgoing track's end, so the cut pays warm-pipeline latency instead of a cold `play()`. Warming is skipped without a built Web Audio graph (where it could be audible) and aborts hands-off when any competing transport action supersedes it. Manual skips and crossfades keep their existing paths.
+- Automatic MV detection: the scanner's unchanged-file fast path only refreshed the sidecar-lyrics flag, discarding the walk's `mvPath`/`animatedArtPath`, so an MV added beside an already-indexed track was never detected even after a manual rescan (no startup rescan exists). Both the Tauri core scanner and the legacy Node scanner now refresh (or clear) the sidecar video associations on rescan via `LibraryStoreCore.setSidecarVideoPaths`.
+- Manual MV persistence: picked files outside the library folders were allowlisted only in memory by `cmd_pick_mv_file`, so after a restart the media protocol 403'd the persisted binding and the override looked lost. `cmd_bootstrap` now re-seeds the allowlist from the persisted `mvBackground.bindings` (media-URL decoded, video-extension checked). Bindings are also dual-written under a stable path key (`local-path:<path>`) next to the legacy `local:<id>` key, so an override survives track re-indexing under a new id; the settings key-length limit was raised for path keys, and clearing an override now sends the empty tombstone that survives the host's deep-merge instead of resurrecting after restart.
+- Drive-by: annotated an ambiguous integer in the `fonts.rs` test fixture (`(12 + 16)` → `12u32 + 16`) so `cargo test` compiles at all.
+- Verification: `npm run typecheck` and `npm run build` passed; full unit suite 647 passed / 3 failed tests in 4 files (the pre-existing baseline failures: `library.test.ts` suite lock, the `providerOrder` classification test, the `tauriBridge` version expectation, and the live-AI `_matasaburo_full` test). New regression tests cover the ended-vs-transition race and warm-up arming (`gaplessTransition.test.ts`), rescan MV detection in both scanners (`sidecarDiscovery.test.ts`), and path-keyed binding persistence/tombstone clearing (`settings.test.ts`); the browser audio harness gained a warmed-deck assertion but could not run here (Chromium binary unavailable, `spawn ...\chromium ENOENT`). `cargo test`: the 3 new `commands` tests pass; 2 pre-existing failures remain in fonts-collection and ALAC-precision tests that previously never compiled. Portable Windows build produced and manually verified (`package:win:portable`); gapless behaviour spot-checked on ALAC playback.
+
+---
+
 Branch: `arena/6e456882-cadence` (branched from `main` @ `4d531f2`)
 Date: 2026-12-10
 

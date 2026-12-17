@@ -266,6 +266,12 @@ try {
       path: "/fixture/tone-b.wav",
       codec: "WAV",
     });
+    const warmed = await engine.prepareTransition({
+      streamUrl: "/fixture/tone-b.wav",
+      title: "Tone B",
+      path: "/fixture/tone-b.wav",
+      codec: "WAV",
+    });
     const before = engine.describeGraph();
     const started = await engine.transitionTo(
       { streamUrl: "/fixture/tone-b.wav", title: "Tone B", path: "/fixture/tone-b.wav", codec: "WAV" },
@@ -273,12 +279,13 @@ try {
     );
     const immediatePosition = engine.position;
     await new Promise(resolve => setTimeout(resolve, 250));
-    return { before, started, immediatePosition, graph: engine.describeGraph() };
+    return { before, warmed, started, immediatePosition, graph: engine.describeGraph() };
   });
   const gaplessDecks = Object.fromEntries(gapless.graph.decks.map(deck => [deck.deck, deck]));
   check(
     "gapless-cut-uses-preload-and-starts-at-zero",
-    gapless.before.decks.every(deck => deck.active || deck.preloaded) &&
+    gapless.warmed &&
+      gapless.before.decks.every(deck => deck.active || (deck.preloaded && deck.warmed)) &&
       gapless.started &&
       gapless.immediatePosition < 0.5 &&
       gapless.graph.activeDeck === "b" &&

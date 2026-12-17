@@ -226,7 +226,9 @@ function normalizeSettings(settings: AppSettings, rawProfiles: unknown = setting
   const mvBindings: Record<string, string> = {};
   const rawBindings: AnyRecord = isPlainObject(mvSource.bindings) ? mvSource.bindings : {};
   for (const [key, value] of Object.entries(rawBindings)) {
-    if (key && key.length <= 128 && typeof value === "string" && value.trim()) {
+    // Keys are `local:<id>` or path-keyed `local-path:<absolute path>` (see localTrackPathKey),
+    // so the limit must accommodate real filesystem paths, not just short source keys.
+    if (key && key.length <= 1024 && typeof value === "string" && value.trim()) {
       mvBindings[key] = value.slice(0, 4096);
     }
   }

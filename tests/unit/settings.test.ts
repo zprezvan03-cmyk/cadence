@@ -423,4 +423,26 @@ describe("music-video background settings", () => {
       bindings: { "local:9": "cadence-media://file/xyz" },
     });
   });
+
+  it("keeps path-keyed bindings (long keys) and removes bindings via an empty tombstone", () => {
+    const file = join(workDir, "mv-pathkey.json");
+    const pathKey = `local-path:C:\\Users\\someone\\Music\\A Very Long Album Folder Name\\${"x".repeat(140)}.flac`;
+    expect(pathKey.length).toBeGreaterThan(128);
+    const first = new SettingsStore(file);
+    first.patch({
+      mvBackground: {
+        bindings: { "local:9": "cadence-media://file/xyz", [pathKey]: "cadence-media://file/abc" },
+      },
+    });
+    expect(new SettingsStore(file).get().mvBackground.bindings).toEqual({
+      "local:9": "cadence-media://file/xyz",
+      [pathKey]: "cadence-media://file/abc",
+    });
+
+    // Clearing sends an empty tombstone (host patches deep-merge, so omitting the key would
+    // resurrect it); normalization drops the empty value for good.
+    const second = new SettingsStore(file);
+    second.patch({ mvBackground: { bindings: { "local:9": "", [pathKey]: "" } } });
+    expect(new SettingsStore(file).get().mvBackground.bindings).toEqual({});
+  });
 });

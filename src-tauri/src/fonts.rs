@@ -458,7 +458,7 @@ mod tests {
         // Table directory: tag, checksum, offset, length.
         font.extend_from_slice(b"name");
         font.extend_from_slice(&0u32.to_be_bytes());
-        font.extend_from_slice(&(12 + 16).to_be_bytes());
+        font.extend_from_slice(&(12u32 + 16).to_be_bytes());
         font.extend_from_slice(&(name_table.len() as u32).to_be_bytes());
         font.extend_from_slice(&name_table);
         font

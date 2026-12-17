@@ -8,6 +8,7 @@ vi.mock("../../src/renderer/audio/engine", () => ({
     seek: vi.fn(),
     prewarm: vi.fn(),
     preloadNext: vi.fn().mockResolvedValue(true),
+    prepareTransition: vi.fn().mockResolvedValue(true),
     transitionTo: vi.fn().mockResolvedValue(true),
     setVolume: vi.fn(),
     setMuted: vi.fn(),

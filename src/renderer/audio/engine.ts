@@ -69,6 +69,7 @@ export interface AudioEngineDiagnostics {
     replayGainLinear: number;
     fadeLinear: number;
     preloaded: boolean;
+    warmed: boolean;
   }>;
   equalizer: ReturnType<EqualizerChain["describe"]> | null;
 }
@@ -86,6 +87,12 @@ interface Deck {
   trackKey: string | null;
   resolvedUrl: string | null;
   retireTimer: number | null;
+  /**
+   * Track key this deck was warmed for (mute-played, rewound to 0, left paused and ready).
+   * A warmed deck starts audibly almost immediately, so a gapless cut on it can be timed to
+   * land exactly on the outgoing track's end instead of paying cold-start latency.
+   */
+  warmedKey: string | null;
 }
 
 const ERROR_MESSAGES: Record<number, string> = {
@@ -177,6 +184,7 @@ export class AudioEngine {
       trackKey: null,
       resolvedUrl: null,
       retireTimer: null,
+      warmedKey: null,
     };
   }
 
@@ -235,6 +243,7 @@ export class AudioEngine {
         if (element.paused) {
           deck.trackKey = null;
           deck.resolvedUrl = null;
+          deck.warmedKey = null;
         }
         return;
       }
@@ -432,6 +441,7 @@ export class AudioEngine {
         replayGainLinear: deck.replayGainNode?.gain.value ?? deck.replayGainLinear,
         fadeLinear: deck.fadeNode?.gain.value ?? deck.fadeLinear,
         preloaded: deck.trackKey !== null && deck.element.readyState >= 2,
+        warmed: deck.warmedKey !== null && deck.warmedKey === deck.trackKey,
       })),
       equalizer: this.equalizer?.describe() ?? null,
     };
@@ -455,6 +465,7 @@ export class AudioEngine {
     deck.element.load();
     deck.trackKey = null;
     deck.resolvedUrl = null;
+    deck.warmedKey = null;
     this.setDeckFade(deck, 0);
   }
 
@@ -479,6 +490,7 @@ export class AudioEngine {
     this.setDeckFade(deck, 1);
     deck.trackKey = null;
     deck.resolvedUrl = null;
+    deck.warmedKey = null;
     deck.element.pause();
     deck.element.removeAttribute("src");
     deck.element.load();
@@ -523,7 +535,10 @@ export class AudioEngine {
 
   private waitForCanPlay(deck: Deck, timeoutMs: number): Promise<boolean> {
     if (deck.element.error) return Promise.resolve(false);
-    if (deck.element.readyState >= 3) return Promise.resolve(true);
+    // HAVE_CURRENT_DATA (2) is enough to start: anything less arrived too late to matter, and
+    // re-checking at >= 3 here avoids waiting for a `canplay` event that already fired before
+    // we subscribed — a missed event would otherwise burn the whole timeout inside the cut.
+    if (deck.element.readyState >= 2) return Promise.resolve(true);
     return new Promise(resolve => {
       let settled = false;
       const finish = (ready: boolean) => {
@@ -566,6 +581,7 @@ export class AudioEngine {
       deck.element.src = streamUrl;
       deck.trackKey = key;
       deck.resolvedUrl = streamUrl;
+      deck.warmedKey = null;
       this.setDeckFade(deck, 0);
       this.applyDeckControls(deck);
       deck.element.load();
@@ -573,6 +589,107 @@ export class AudioEngine {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Warms the standby deck for a gapless cut: loads the track if needed, briefly plays it
+   * muted (fade gain 0) so the demuxer/render pipeline is hot, then pauses and rewinds it to
+   * a ready-at-zero state. A warmed deck's `play()` at the cut lands within tens of
+   * milliseconds instead of paying full cold-start latency after the outgoing track ends —
+   * that latency, not the preload itself, is what remained audible as a small gap.
+   *
+   * Fire-and-forget friendly: any competing transport action (manual skip, pause, a real
+   * transition) bumps the generations this checks, and every abort path after an await
+   * hands the deck back untouched instead of pausing/seeking someone else's playback.
+   * Without a built Web Audio graph the muted warm-up play could be audible, so warming is
+   * skipped entirely in that case (the cut then uses the proven immediate-start path).
+   */
+  async prepareTransition(track: EngineTrack): Promise<boolean> {
+    const generation = ++this.preloadGeneration;
+    const loadGeneration = this.loadGeneration;
+    const isCurrent = () =>
+      generation === this.preloadGeneration && loadGeneration === this.loadGeneration;
+    const deck = this.standbyDeck;
+    const key = trackKey(track);
+    if (this.activeDeck.trackKey === key) return false;
+    if (!deck.element.paused) return false; // a retiring deck is still audible; never hijack it
+    if (deck.warmedKey === key && deck.trackKey === key && deck.element.getAttribute("src")) return true;
+
+    try {
+      if (deck.trackKey !== key || !deck.element.getAttribute("src")) {
+        const streamUrl = await resolvePlaybackSource(track);
+        if (!isCurrent() || this.standbyDeck !== deck || !deck.element.paused) return false;
+        deck.element.src = streamUrl;
+        deck.trackKey = key;
+        deck.resolvedUrl = streamUrl;
+        deck.warmedKey = null;
+        this.setDeckFade(deck, 0);
+        this.applyDeckControls(deck);
+        deck.element.load();
+      }
+      if (!(await this.waitForCanPlay(deck, 2500))) return false;
+      if (!isCurrent() || this.standbyDeck !== deck) return false;
+      if (!this.context || !deck.fadeNode) return false; // cannot guarantee the warm-up stays muted
+
+      this.setDeckFade(deck, 0);
+      const started = await this.playDeck(deck, false);
+      // A competing action owns the deck now — hand it back untouched (no pause/seek here).
+      if (!isCurrent() || this.standbyDeck !== deck) return false;
+      if (!started) return false;
+      deck.element.pause();
+      try {
+        if (deck.element.currentTime > 0.001) deck.element.currentTime = 0;
+      } catch {
+        // A not-yet-seekable deck is already at its start; the cut's play() is the real check.
+      }
+      if (!(await this.waitForCanPlay(deck, 800))) return false;
+      if (!isCurrent() || this.standbyDeck !== deck || deck.trackKey !== key) return false;
+      deck.warmedKey = key;
+      return true;
+    } catch (error) {
+      console.warn("[Cadence] Could not warm the gapless standby deck:", error);
+      return false;
+    }
+  }
+
+  /**
+   * Resolves when the outgoing element is within ~0.1 s (wall clock, rate-adjusted) of its
+   * end, or immediately when that can no longer be observed (paused/ended/unknown duration,
+   * superseded generation, or a hard cap). Polling on a short timer instead of rAF keeps the
+   * cut timely even when the window is occluded long enough for rAF to stall.
+   */
+  private waitForOutgoingCut(outgoing: Deck, generation: number): Promise<void> {
+    const element = outgoing.element;
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve();
+      };
+      const startedAt = performance.now();
+      const check = () => {
+        if (settled) return;
+        const duration = Number.isFinite(element.duration) ? element.duration : 0;
+        const rate = Math.max(0.25, element.playbackRate || 1);
+        const remaining = duration - element.currentTime;
+        if (
+          generation !== this.loadGeneration ||
+          element.paused ||
+          element.ended ||
+          duration <= 0 ||
+          remaining <= 0.1 * rate ||
+          performance.now() - startedAt > 2000
+        ) {
+          finish();
+          return;
+        }
+        timer = window.setTimeout(check, 16);
+      };
+      let timer = window.setTimeout(check, 16);
+      check();
+    });
   }
 
   private async playDeck(deck: Deck, emitPublicError: boolean): Promise<boolean> {
@@ -663,6 +780,7 @@ export class AudioEngine {
         incoming.element.load();
         incoming.trackKey = null;
         incoming.resolvedUrl = null;
+        incoming.warmedKey = null;
         const streamUrl = await resolvePlaybackSource(track);
         if (generation !== this.loadGeneration) return false;
         incoming.element.src = streamUrl;
@@ -679,9 +797,20 @@ export class AudioEngine {
       if (!ready || incoming.element.error) return false;
 
       try {
-        incoming.element.currentTime = 0;
+        // A preloaded standby is already parked at 0; assigning currentTime anyway forces a
+        // seek (and possible rebuffer) inside the gapless cut, widening the very gap the
+        // preload exists to close. Only rewind a deck that actually played something.
+        if (incoming.element.currentTime > 0.001) incoming.element.currentTime = 0;
       } catch {
         // A not-yet-seekable standby is already at its start; play() below is the real check.
+      }
+      if (fadeSeconds === 0 && incoming.warmedKey === key) {
+        // Warmed gapless cut: the deck is already hot, so hold its audible start until the
+        // outgoing track is about to end and let the (now small) start latency land on the
+        // boundary instead of overlapping the tail or trailing it by a cold start.
+        await this.waitForOutgoingCut(outgoing, generation);
+        if (generation !== this.loadGeneration) return false;
+        if (incoming.element.error) return false;
       }
       const started = await this.playDeck(incoming, false);
       if (generation !== this.loadGeneration) {
@@ -691,6 +820,7 @@ export class AudioEngine {
       if (!started) return false;
 
       const outgoingAudible = !outgoing.element.paused && !outgoing.element.ended;
+      incoming.warmedKey = null; // promotion consumes the warm-up
       this.activeDeckIndex = this.decks.indexOf(incoming) as 0 | 1;
       this.buffering = false;
       this.emit("source", { element: incoming.element });

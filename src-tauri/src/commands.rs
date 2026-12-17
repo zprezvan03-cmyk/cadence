@@ -222,6 +222,59 @@ fn mv_candidate_names(audio_path: &Path) -> Vec<String> {
     out
 }
 
+/// Extracts the video file paths behind persisted manual MV bindings (`mvBackground.bindings`
+/// in settings.json, values are `cadence-media` URLs produced at pick time).
+///
+/// A picked MV outside the library folders is allowlisted only in memory by
+/// `cmd_pick_mv_file`, so without reseeding from settings on every launch the media protocol
+/// 403s the persisted binding after a restart and the override looks lost. Values that do
+/// not decode to a video path are ignored; a missing file is still returned (the renderer
+/// already falls back gracefully when the video cannot load).
+fn mv_file_paths_from_settings(settings_json: &str) -> Vec<PathBuf> {
+    let Ok(value) = serde_json::from_str::<Value>(settings_json) else {
+        return Vec::new();
+    };
+    let Some(bindings) = value
+        .get("mvBackground")
+        .and_then(|mv| mv.get("bindings"))
+        .and_then(Value::as_object)
+    else {
+        return Vec::new();
+    };
+
+    let mut paths = Vec::new();
+    for binding in bindings.values() {
+        let Some(raw) = binding.as_str() else { continue };
+        let raw = raw.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        // Media URLs carry the path base64url-encoded as the final segment, in every routing
+        // shape (`http://cadence-media.localhost/file/<enc>`, `cadence-media://localhost/...`,
+        // `cadence-media://file/<enc>`).
+        let last_segment = raw.rsplit('/').next().unwrap_or(raw);
+        let decoded = crate::protocol::decode_base64url_path(last_segment)
+            .filter(|path| has_mv_extension(Path::new(path)));
+        if let Some(path) = decoded {
+            paths.push(PathBuf::from(path));
+            continue;
+        }
+        // Tolerate a raw filesystem path stored as the binding value.
+        let raw_path = Path::new(raw);
+        if raw_path.is_absolute() && has_mv_extension(raw_path) {
+            paths.push(raw_path.to_path_buf());
+        }
+    }
+    paths
+}
+
+fn has_mv_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| MV_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
 fn build_audio_entry(
     audio_path: &Path,
     meta: &std::fs::Metadata,
@@ -382,6 +435,15 @@ pub fn cmd_bootstrap(
         .unwrap_or_default();
     for file in &startup_files {
         state.allowlist.add_file(Path::new(file));
+    }
+
+    // Restore manual MV overrides: files picked outside the library folders were allowlisted
+    // in memory only, so re-register every persisted binding before the renderer can request
+    // it — otherwise the override survives in settings but 403s after a restart.
+    if let Some(settings) = &settings_json {
+        for mv_path in mv_file_paths_from_settings(settings) {
+            state.allowlist.add_file(&mv_path);
+        }
     }
 
     let platform = if cfg!(target_os = "windows") {
@@ -1265,4 +1327,64 @@ pub async fn cmd_list_system_fonts() -> Result<Vec<crate::fonts::SystemFontFamil
     tauri::async_runtime::spawn_blocking(crate::fonts::list_system_font_families)
         .await
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mv_file_paths_from_settings;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
+    use std::path::PathBuf;
+
+    fn media_url(path: &str, shape: &str) -> String {
+        let encoded = URL_SAFE_NO_PAD.encode(path);
+        match shape {
+            "windows" => format!("http://cadence-media.localhost/file/{encoded}"),
+            "localhost" => format!("cadence-media://localhost/file/{encoded}"),
+            _ => format!("cadence-media://file/{encoded}"),
+        }
+    }
+
+    #[test]
+    fn binding_media_urls_decode_in_every_routing_shape() {
+        // Windows-style absolute paths are the primary target; keep the fixture portable by
+        // decoding the same URL shapes against a POSIX path as well.
+        let win_path = r"C:\Videos\clip-mv.mp4";
+        for shape in ["windows", "localhost", "host"] {
+            let settings = format!(
+                r#"{{"mvBackground":{{"bindings":{{"local:3":"{}"}}}}}}"#,
+                media_url(win_path, shape)
+            );
+            assert_eq!(
+                mv_file_paths_from_settings(&settings),
+                vec![PathBuf::from(win_path)],
+                "shape {shape}"
+            );
+        }
+    }
+
+    #[test]
+    fn non_video_and_malformed_bindings_are_ignored() {
+        let audio_url = media_url("/music/song.flac", "host");
+        let settings = format!(
+            r#"{{"mvBackground":{{"enabled":true,"bindings":{{"local:1":"{audio_url}","local:2":"not-a-url","local:3":"","local:4":42}}}}}}"#
+        );
+        assert!(mv_file_paths_from_settings(&settings).is_empty());
+        assert!(mv_file_paths_from_settings("not json").is_empty());
+        assert!(mv_file_paths_from_settings("{}").is_empty());
+    }
+
+    #[test]
+    fn missing_mv_file_is_still_returned_for_allowlist_reseeding() {
+        // The file may be on a drive that is not mounted yet; reseeding is path-based and the
+        // renderer falls back gracefully until the video can actually load.
+        let settings = format!(
+            r#"{{"mvBackground":{{"bindings":{{"local-path:/media/clip.webm":"{}"}}}}}}"#,
+            media_url("/media/clip.webm", "localhost")
+        );
+        assert_eq!(
+            mv_file_paths_from_settings(&settings),
+            vec![PathBuf::from("/media/clip.webm")]
+        );
+    }
 }

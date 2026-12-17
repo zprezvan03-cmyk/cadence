@@ -71,7 +71,7 @@ fn plain_response(status: StatusCode, message: &'static str) -> Response<Vec<u8>
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
-fn decode_base64url_path(encoded: &str) -> Option<String> {
+pub(crate) fn decode_base64url_path(encoded: &str) -> Option<String> {
     if encoded.is_empty()
         || !encoded
             .bytes()
