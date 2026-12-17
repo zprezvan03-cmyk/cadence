@@ -3,7 +3,7 @@
 Branch: `feat/ui-3`
 Date: 2026-12-17
 
-## fix(home): rank Home Top Tracks by the same history aggregate as Stats
+## `b23f08e` fix(home): rank Home Top Tracks by the same history aggregate as Stats
 
 - Home's "Your top tracks" ranked library tracks by `max(per-track play counter, history aggregate over a 30-day loaded window)`, while Stats ranks purely by the full history log. The two sources drift apart (the counter is not reset when history is cleared, and is not incremented on replaying the current track), so Home could keep stale favourites on top indefinitely and visibly disagree with Stats — reproduced with Fixture Opus (7 plays) ranked below Fixture AAC (6 plays) on Home while Stats had them the right way round. Home now loads the full log like Stats (`loadAll`) and renders `computeListeningStats(...).topTracks` directly: same play counts, same ordering (plays, then recency, then title), same entries.
 - The Home shelf items were generalized (`HomeShelfTrackItem`) so Stats-ranked entries render correctly as cards: local tracks keep the ranked-queue/favourite/menu behaviour, remote entries play via their media item, and entries whose local track is gone render disabled — mirroring Stats' unavailable rows. On Repeat keeps its discovery-track source, mapped onto the same item shape. An earlier attempt to fix the counter drift at the source (resetting counters on clear across both backends) was reverted in favour of this single-source ranking.
