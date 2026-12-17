@@ -3,6 +3,17 @@
 Branch: `feat/ui-3`
 Date: 2026-12-17
 
+## fix(mv,lyrics): stop MV background stutter and wrap long Japanese lyric lines
+
+- MV background stutter: the muted `<video>` layer corrected drift from the audio clock by forcing `currentTime` seeks whenever the two media clocks wandered more than 0.25 s apart. Corrections ran on every ~100 ms audio tick plus a 250 ms interval, and a seek that was still in flight kept being re-triggered before it landed, so the demuxer repeatedly jumped back to a keyframe instead of playing. Sync is now layered: no correction while the video is seeking; drift up to 1.25 s is absorbed by nudging `playbackRate` (max ±8%, back to normal inside a 0.08 s band); only larger drift hard-seeks, with a 1 s cooldown, while explicit audio seeks and new-track metadata still align immediately. Routine play/state/visibility events no longer force a seek, and the layer preloads `auto` instead of `metadata`.
+- Japanese lyric wrapping: the upstream Braccato renderer marks a word group wrappable ("long") only past a character-count threshold (>20 chars), so a no-space Japanese line at or under that length stayed in a `nowrap` inline-block and overflowed the measure at large type sizes (reproduced at 984 px of content in a 320 px container). Cadence's `lyrics.css` now lets main/background word groups wrap at their natural break opportunities when wider than the measure (word spans capped at the group width) and applies `line-break: strict` to `ja`/`zh`/`ko`/`yue` lines. Ordinary Latin words remain atomic inline-blocks that move whole to the next line, and romanization/translation blocks keep the upstream rules. Alignment, typography, animation and sync are unchanged; no `word-break: break-all` anywhere.
+- Verification: `npm run typecheck` passed; full unit suite 651 passed / 3 failed (the pre-existing baseline), including 4 new CSS-contract tests in `lyricsWrapping.test.ts`. The browser harness gained a layout check (`japanese-no-space-line-wraps-within-measure` in `lyrics-decorations.mjs`); the bundled-Chromium harnesses cannot launch in this environment (`spawn ...\chromium ENOENT`), so the same mount was verified with the system Chrome — the 20-character line now wraps (scrollWidth equals the container instead of overflowing ~3×). Portable Windows build produced and relaunched (`package:win:portable`) for manual verification of both fixes.
+
+---
+
+Branch: `feat/ui-3`
+Date: 2026-12-17
+
 ## fix(playback,mv): gapless cuts, rescan MV detection, manual MV restore across restarts
 
 - Gapless playback: the dual-deck cut raced the outgoing track's natural `ended` event — a legacy reload starting underneath an in-flight promotion cancelled it and reloaded the next track from scratch, leaving the audible gap the preload was meant to close. `handleEnded` now lets a pending transition settle first and only falls back when the cut genuinely failed; the engine no longer forces a seek-to-zero on an already-parked standby deck and accepts `HAVE_CURRENT_DATA` as ready instead of waiting for a possibly-missed `canplay`.

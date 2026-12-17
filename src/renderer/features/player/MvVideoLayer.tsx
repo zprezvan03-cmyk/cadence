@@ -2,8 +2,9 @@
  * Music-video Now Playing background.
  *
  * Built-in Chromium decoding only: a single muted `<video>` follows the audio engine's clock.
- * The audio element remains the sole source of truth — this layer never drives playback, and it
- * corrects the video position only when it drifts or the user seeks.
+ * The audio element remains the sole source of truth — this layer never drives playback. Small
+ * drift is absorbed by nudging `playbackRate`; it only seeks on an explicit audio seek or when
+ * the drift grows large, because seeking a playing video is what made the background stutter.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -18,7 +19,10 @@ export interface MvVideoLayerProps {
   onError?: (url: string) => void;
 }
 
-const DRIFT_SECONDS = 0.25;
+const SOFT_DRIFT_SECONDS = 0.08;
+const HARD_DRIFT_SECONDS = 1.25;
+const SEEK_COOLDOWN_MS = 1000;
+const MAX_RATE_NUDGE = 0.08;
 const SYNC_INTERVAL_MS = 250;
 
 function clampOpacity(value: number): number {
@@ -81,22 +85,62 @@ export function MvVideoLayer({
       return audioTime;
     };
 
+    let lastSeekAt = -SEEK_COOLDOWN_MS;
+    const baseRate = (): number => {
+      const value = rateRef.current;
+      return value > 0 ? value : 1;
+    };
+    const applySoftRate = (drift: number): void => {
+      const base = baseRate();
+      if (Math.abs(drift) <= SOFT_DRIFT_SECONDS) {
+        if (Math.abs(video.playbackRate - base) > 0.001) video.playbackRate = base;
+        return;
+      }
+      const nudge = Math.max(-MAX_RATE_NUDGE, Math.min(MAX_RATE_NUDGE, drift * 0.2));
+      const desired = base * (1 + nudge);
+      if (Math.abs(video.playbackRate - desired) > 0.001) video.playbackRate = desired;
+    };
+    const seekTo = (bounded: number): void => {
+      try {
+        video.currentTime = bounded;
+        lastSeekAt = performance.now();
+        video.playbackRate = baseRate();
+      } catch {
+        // A video that cannot seek yet will resync on loadedmetadata or the next tick.
+      }
+    };
+
     const correct = (force = false): void => {
       const audio = audioEngine.element;
       if (!audio || !Number.isFinite(audio.currentTime)) return;
+      // A seek is already in flight. Restarting it on every 100 ms tick is what turned small
+      // clock drift into a repeating freeze: the demuxer kept jumping back to a keyframe
+      // instead of just playing. Let the in-flight seek land; the next tick re-evaluates.
+      if (video.seeking) return;
       const target = targetTime(audio.currentTime);
       const videoDuration = video.duration;
       const bounded =
         Number.isFinite(videoDuration) && videoDuration > 0
           ? Math.min(target, Math.max(0, videoDuration - 0.02))
           : Math.max(0, target);
-      if (force || Math.abs(video.currentTime - bounded) > DRIFT_SECONDS) {
-        try {
-          video.currentTime = bounded;
-        } catch {
-          // A video that cannot seek yet will resync on loadedmetadata or the next tick.
-        }
+      const drift = bounded - video.currentTime;
+      if (force) {
+        if (Math.abs(drift) > 0.02) seekTo(bounded);
+        else video.playbackRate = baseRate();
+        return;
       }
+      if (Math.abs(drift) <= SOFT_DRIFT_SECONDS) {
+        applySoftRate(drift);
+        return;
+      }
+      if (Math.abs(drift) > HARD_DRIFT_SECONDS && performance.now() - lastSeekAt >= SEEK_COOLDOWN_MS) {
+        seekTo(bounded);
+        return;
+      }
+      // Between the soft band and a hard jump, nudge the rate instead of seeking. Seeking a
+      // playing video is by far the most expensive correction and is what made the
+      // full-screen background stutter whenever the two media clocks wandered apart.
+      applySoftRate(drift);
     };
 
     const sync = (force = false): void => {
@@ -115,7 +159,7 @@ export function MvVideoLayer({
       const onSeeked = () => correct(true);
       const onPlay = () => {
         playingRef.current = true;
-        sync(true);
+        sync(false);
       };
       const onPause = () => {
         playingRef.current = false;
@@ -142,9 +186,9 @@ export function MvVideoLayer({
 
     const onLoadedMetadata = () => {
       correct(true);
-      sync(true);
+      sync(false);
     };
-    const onVisibility = () => sync(true);
+    const onVisibility = () => sync(false);
     video.addEventListener("loadedmetadata", onLoadedMetadata);
     document.addEventListener("visibilitychange", onVisibility);
 
@@ -152,7 +196,7 @@ export function MvVideoLayer({
     const unsubSource = audioEngine.on("source", ({ element }) => bindAudio(element));
     const unsubState = audioEngine.on("state", (state) => {
       playingRef.current = state.playing;
-      sync(true);
+      sync(false);
     });
     const unsubTime = audioEngine.on("time", () => {
       if (!video.paused) correct();
@@ -161,7 +205,7 @@ export function MvVideoLayer({
       if (!video.paused) correct();
     }, SYNC_INTERVAL_MS);
 
-    sync(true);
+    sync(false);
 
     return () => {
       window.clearInterval(timer);
@@ -191,7 +235,7 @@ export function MvVideoLayer({
         className="np-mv-video"
         muted
         playsInline
-        preload="metadata"
+        preload="auto"
         disablePictureInPicture
         tabIndex={-1}
         aria-hidden="true"

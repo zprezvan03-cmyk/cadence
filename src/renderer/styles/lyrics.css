@@ -751,6 +751,29 @@ braccato-lyrics {
   min-height: 100%;
 }
 
+/* The upstream renderer only marks a word group wrappable ("long") past a character-count
+   threshold, so a no-space CJK line shorter than that still sits in a nowrap inline-block and
+   overflows the measure at large type sizes. Let main-line word groups wrap at their natural
+   break opportunities when they exceed the available width — ordinary words stay atomic
+   inline-blocks and move whole to the next line — and use strict CJK line breaking for
+   Japanese/Chinese/Korean lines. Decorations (romanization/translation) keep upstream rules. */
+braccato-lyrics .blyrics-line-main .blyrics-word-group,
+braccato-lyrics .blyrics-background-line .blyrics-word-group {
+  white-space: normal;
+}
+
+braccato-lyrics .blyrics-line-main .blyrics--word,
+braccato-lyrics .blyrics-background-line .blyrics--word {
+  max-width: 100%;
+}
+
+braccato-lyrics .blyrics--line:lang(ja),
+braccato-lyrics .blyrics--line:lang(zh),
+braccato-lyrics .blyrics--line:lang(ko),
+braccato-lyrics .blyrics--line:lang(yue) {
+  line-break: strict;
+}
+
 /* Shadow the readable base text, not the duplicate karaoke paint. On background-clip: text
    highlights, an inherited dark text-shadow is painted over the bright fill, not behind it. */
 :where(

@@ -912,6 +912,23 @@ try {
   check("japanese-and-timed-romanization-retain-mask-and-motion-during-fade", paint.fades.every(f => f.faded && f.retained && f.cleared), JSON.stringify(paint));
   check("decorations-keep-their-colors-on-the-same-nodes-through-the-line-change", paint.end >= 4.9 &&
     paint.latestClockSkew < 0.08 && paint.travelled > 30 && paint.stableDecorations && !paint.rebuilt, JSON.stringify(paint));
+
+  // A no-space Japanese line at/below the renderer's character-count "long word" threshold must
+  // still wrap inside a narrow measure instead of overflowing it.
+  const wrapProbe = await page.evaluate(async () => {
+    window.__cadenceHarness.mountLyrics("[00:00.50]届きませんね。そのリプライが雨の音に消え\n[00:03.00]短い行です\n");
+    const host = document.querySelector("#harness-lyrics");
+    host.style.width = "320px";
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const line = host.querySelector(".blyrics--line");
+    const run = line.querySelector(".blyrics-line-main .blyrics-bidi-run:not(.blyrics-highlight-run)");
+    const visualLines = new Set(
+      [...run.querySelectorAll(".blyrics--letter")].map(el => Math.round(el.getBoundingClientRect().top)),
+    ).size;
+    return { scrollWidth: line.scrollWidth, clientWidth: line.clientWidth, visualLines, lang: line.getAttribute("lang") };
+  });
+  check("japanese-no-space-line-wraps-within-measure", wrapProbe.lang === "ja" &&
+    wrapProbe.scrollWidth <= wrapProbe.clientWidth + 2 && wrapProbe.visualLines > 1, JSON.stringify(wrapProbe));
 } catch (error) {
   check("harness-completed", false, error?.stack ?? String(error));
 }
