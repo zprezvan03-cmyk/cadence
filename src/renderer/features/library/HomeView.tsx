@@ -15,8 +15,9 @@ import { AlbumCard } from "../../components/Cards";
 import { Artwork } from "../../components/Artwork";
 import { SourceBadge } from "../../components/SourceBadge";
 import { MarqueeText } from "../../components/MarqueeText";
-import { onRepeatTracks, rediscoverTracks, topLibraryTracks } from "../stats/listeningStats";
-import { HomeShelf, HomeTrackShelf } from "./HomeShelves";
+import { computeListeningStats, onRepeatTracks, rediscoverTracks } from "../stats/listeningStats";
+import { formatTime } from "../../player/queue";
+import { HomeShelf, HomeTrackShelf, type HomeShelfTrackItem } from "./HomeShelves";
 import { localDayKey, pickFeaturedAlbums, resolveFeaturedSeed } from "./homeSelection";
 
 function greeting(): string {
@@ -45,7 +46,7 @@ export function HomeView() {
   const playQueue = usePlayer(state => state.playQueue);
   const playShuffled = usePlayer(state => state.playShuffled);
   const playTrack = usePlayer(state => state.playTrack);
-  const { entries: historyEntries, loadThrough: loadHistoryThrough } = useHistory(state => state);
+  const { entries: historyEntries, loadAll: loadHistoryAll } = useHistory(state => state);
   const homeSettings = useSettings(state => state.settings?.home);
   const settingsLoaded = useSettings(state => state.loaded);
   const [now] = useState(() => Date.now());
@@ -54,10 +55,11 @@ export function HomeView() {
   // uses. Both views share the useHistory store, so a new play start or a clear-history updates
   // both automatically without a reload.
   useEffect(() => {
-    // Home calculations only need a 30-day window of history; fetch older pages lazily instead of
-    // hydrating an unbounded lifetime log on every application launch.
-    void loadHistoryThrough(now - 30 * 24 * 60 * 60 * 1000);
-  }, [loadHistoryThrough, now]);
+    // Top Tracks ranks from the full history log, exactly like Stats, so the two screens can
+    // never disagree. The store pages lazily (250 rows at a time) and repeated Home mounts
+    // reuse the already-loaded log instead of refetching it.
+    void loadHistoryAll();
+  }, [loadHistoryAll]);
 
   const recentlyPlayed = useMemo(() => {
     const seen = new Set<string>();
@@ -83,14 +85,46 @@ export function HomeView() {
     [featuredSeed, snapshot?.albums],
   );
 
+  // Same computation (and therefore same order) as Stats' "Top tracks": play starts aggregated
+  // from the full history log, most plays first, then most recent, then title.
   const topTracks = useMemo(
-    () => topLibraryTracks(snapshot?.tracks ?? [], historyEntries, { now, limit: 10 }),
+    () => computeListeningStats(historyEntries, snapshot?.tracks ?? [], { now, topLimit: 10 }).topTracks,
     [historyEntries, now, snapshot?.tracks],
+  );
+
+  const topShelfItems = useMemo<HomeShelfTrackItem[]>(
+    () =>
+      topTracks.map(ranked => ({
+        key: ranked.sourceKey,
+        track: ranked.track,
+        mediaItem: ranked.mediaItem,
+        title: ranked.title,
+        artist: ranked.artist,
+        artworkUrl: ranked.artworkUrl,
+        detail: formatTime(ranked.duration),
+        unavailable: ranked.source.kind === "local" ? !ranked.track : !ranked.mediaItem,
+      })),
+    [topTracks],
   );
 
   const onRepeat = useMemo(
     () => onRepeatTracks(snapshot?.tracks ?? [], historyEntries, { now, limit: 6 }),
     [historyEntries, now, snapshot?.tracks],
+  );
+
+  const onRepeatItems = useMemo<HomeShelfTrackItem[]>(
+    () =>
+      onRepeat.map(item => ({
+        key: `track-${item.track.id}`,
+        track: item.track,
+        mediaItem: null,
+        title: item.track.title,
+        artist: item.track.artist,
+        artworkUrl: item.track.artworkUrl,
+        detail: `${item.recentPlayCount} plays`,
+        unavailable: false,
+      })),
+    [onRepeat],
   );
 
   const rediscover = useMemo(
@@ -232,7 +266,7 @@ export function HomeView() {
         <HomeTrackShelf
           title="Your top tracks"
           testId="home-top-tracks"
-          items={topTracks}
+          items={topShelfItems}
           rankedQueue
           aside={<button type="button" className="link" onClick={() => navigate({ name: "stats" })}>See stats</button>}
         />
@@ -242,7 +276,7 @@ export function HomeView() {
         <HomeTrackShelf
           title="On repeat"
           testId="home-on-repeat"
-          items={onRepeat}
+          items={onRepeatItems}
           aside={<span className="muted">Past 14 days</span>}
         />
       ) : null}

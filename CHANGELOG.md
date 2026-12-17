@@ -3,6 +3,17 @@
 Branch: `feat/ui-3`
 Date: 2026-12-17
 
+## fix(home): rank Home Top Tracks by the same history aggregate as Stats
+
+- Home's "Your top tracks" ranked library tracks by `max(per-track play counter, history aggregate over a 30-day loaded window)`, while Stats ranks purely by the full history log. The two sources drift apart (the counter is not reset when history is cleared, and is not incremented on replaying the current track), so Home could keep stale favourites on top indefinitely and visibly disagree with Stats — reproduced with Fixture Opus (7 plays) ranked below Fixture AAC (6 plays) on Home while Stats had them the right way round. Home now loads the full log like Stats (`loadAll`) and renders `computeListeningStats(...).topTracks` directly: same play counts, same ordering (plays, then recency, then title), same entries.
+- The Home shelf items were generalized (`HomeShelfTrackItem`) so Stats-ranked entries render correctly as cards: local tracks keep the ranked-queue/favourite/menu behaviour, remote entries play via their media item, and entries whose local track is gone render disabled — mirroring Stats' unavailable rows. On Repeat keeps its discovery-track source, mapped onto the same item shape. An earlier attempt to fix the counter drift at the source (resetting counters on clear across both backends) was reverted in favour of this single-source ranking.
+- Verification: `npm run typecheck` passed; full unit suite 651 passed / 3 failed (the pre-existing baseline). `history-persistence` gained `launch5-home-top-tracks-match-stats` (Home order must equal Stats order exactly); the bundled-Chromium harnesses cannot launch here (`spawn ...\chromium ENOENT`), so the harness was run with the system Chrome: the new alignment check passes, and after repeated UI plays Home and Stats again agree item-for-item (the only failure is the pre-existing `launch6-duplicates-panel` check in this environment). Portable Windows build produced and relaunched (`package:win:portable`).
+
+---
+
+Branch: `feat/ui-3`
+Date: 2026-12-17
+
 ## `0cbed1b` fix(mv,lyrics): stop MV background stutter and wrap long Japanese lyric lines
 
 - MV background stutter: the muted `<video>` layer corrected drift from the audio clock by forcing `currentTime` seeks whenever the two media clocks wandered more than 0.25 s apart. Corrections ran on every ~100 ms audio tick plus a 250 ms interval, and a seek that was still in flight kept being re-triggered before it landed, so the demuxer repeatedly jumped back to a keyframe instead of playing. Sync is now layered: no correction while the video is seeking; drift up to 1.25 s is absorbed by nudging `playbackRate` (max ±8%, back to normal inside a 0.08 s band); only larger drift hard-seeks, with a 1 s cooldown, while explicit audio seeks and new-track metadata still align immediately. Routine play/state/visibility events no longer force a seek, and the layer preloads `auto` instead of `metadata`.

@@ -5,10 +5,9 @@ import { prefersReducedMotion } from "../../app/motion";
 import { Artwork } from "../../components/Artwork";
 import { MarqueeText } from "../../components/MarqueeText";
 import { useTrackMenu } from "../../components/useTrackMenu";
-import { formatTime } from "../../player/queue";
 import { useLibrary } from "../../state/libraryStore";
 import { currentTrackId, usePlayer } from "../../state/playerStore";
-import type { DiscoveryTrack } from "../stats/listeningStats";
+import type { MediaItem, Track } from "../../../shared/types";
 
 interface HomeShelfProps {
   title: string;
@@ -114,8 +113,20 @@ export function HomeShelf({ title, aside, className = "", testId, viewportRef, c
   );
 }
 
+/** One Home shelf card, normalized from either Stats-ranked history tracks or discovery tracks. */
+export interface HomeShelfTrackItem {
+  key: string;
+  track: Track | null;
+  mediaItem: MediaItem | null;
+  title: string;
+  artist: string;
+  artworkUrl: string | null;
+  detail: string;
+  unavailable: boolean;
+}
+
 export function HomeTrackShelf({ items, rankedQueue, ...shelf }: HomeShelfProps & {
-  items: DiscoveryTrack[];
+  items: HomeShelfTrackItem[];
   rankedQueue?: boolean;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
@@ -123,32 +134,43 @@ export function HomeTrackShelf({ items, rankedQueue, ...shelf }: HomeShelfProps 
   const currentId = usePlayer(state => rankedQueue ? currentTrackId(state) : null);
   const playing = usePlayer(state => Boolean(rankedQueue && state.isPlaying));
   const setFavorite = useLibrary(state => state.setFavorite);
+  const playableIds = items.flatMap(item => item.track ? [item.track.id] : []);
 
   return (
     <>
       <HomeShelf {...shelf} viewportRef={viewport}>
-        {items.map(({ track, recentPlayCount }, index) => {
-          const active = track.id === currentId;
+        {items.map(item => {
+          const track = item.track;
+          const active = track !== null && track.id === currentId;
           const pause = active && playing;
-          const detail = rankedQueue ? formatTime(track.duration) : `${recentPlayCount} plays`;
-          const subtitle = `${track.artist} · ${detail}`;
+          const subtitle = `${item.artist} · ${item.detail}`;
           const play = () => {
             const player = usePlayer.getState();
-            if (!rankedQueue) void player.playTrack(track.id);
-            else if (active) void player.toggle();
-            else void player.playQueue(items.map(item => item.track.id), index);
+            if (track) {
+              if (!rankedQueue) void player.playTrack(track.id);
+              else if (active) void player.toggle();
+              else void player.playQueue(playableIds, playableIds.indexOf(track.id));
+              return;
+            }
+            if (item.mediaItem && !item.unavailable) void player.playMediaItem(item.mediaItem);
           };
           return (
-            <article key={track.id} className="media-card home-track-card" data-testid={rankedQueue ? "top-track-item" : "on-repeat-item"} data-track-id={track.id}>
-              <button type="button" className="card-open" aria-label={`${pause ? "Pause" : "Play"} ${track.title}`} onClick={play}>
-                <Artwork src={track.artworkUrl} alt="" size="md" />
-                <MarqueeText as="strong" className="card-title" title={track.title}>{track.title}</MarqueeText>
+            <article key={item.key} className="media-card home-track-card" data-testid={rankedQueue ? "top-track-item" : "on-repeat-item"} data-track-id={track?.id}>
+              <button
+                type="button"
+                className="card-open"
+                aria-label={item.unavailable ? `${item.title} unavailable` : `${pause ? "Pause" : "Play"} ${item.title}`}
+                disabled={item.unavailable}
+                onClick={play}
+              >
+                <Artwork src={item.artworkUrl} alt="" size="md" />
+                <MarqueeText as="strong" className="card-title" title={item.title}>{item.title}</MarqueeText>
                 <MarqueeText className="card-subtitle" title={subtitle}>{subtitle}</MarqueeText>
                 <span className="card-overlay" aria-hidden="true">
                   <span className="card-play">{pause ? <Pause size={19} fill="currentColor" /> : <Play size={19} fill="currentColor" />}</span>
                 </span>
               </button>
-              {rankedQueue ? (
+              {rankedQueue && track ? (
                 <div className="home-card-tools" data-menu-open={menuTrackId === track.id}>
                   <button
                     type="button"

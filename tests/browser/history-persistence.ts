@@ -906,6 +906,10 @@ try {
       el => el.textContent?.replace(/\s+/g, " ").trim() ?? "",
     ),
   );
+  const statsTopTitles = await page.$$eval(
+    '[data-testid="stats-top-tracks"] .stats-rank-copy strong',
+    nodes => nodes.map(node => node.textContent?.trim() ?? ""),
+  );
   const statsBarCounts = await page.evaluate(() => ({
     days: document.querySelectorAll('[data-testid="stats-day-chart"] .stats-bar-column').length,
     hours: document.querySelectorAll('[data-testid="stats-hour-chart"] .stats-bar-column').length,
@@ -945,6 +949,13 @@ try {
       homeShelves.rediscover.includes("Fixture Opus") &&
       homeShelves.rediscover.includes("Fixture ALAC"),
     JSON.stringify(homeShelves),
+  );
+  // Home's Top Tracks must rank exactly like Stats' (same history aggregation), with no
+  // extra/missing tracks from the old per-track-counter ranking.
+  check(
+    "launch5-home-top-tracks-match-stats",
+    JSON.stringify(homeShelves.top) === JSON.stringify(statsTopTitles),
+    `home=${JSON.stringify(homeShelves.top)} stats=${JSON.stringify(statsTopTitles)}`,
   );
 
   const shelfCards = await page.evaluate(() => {
