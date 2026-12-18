@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- In-app music folder browser (Scoped Storage alternative to a SAF tree picker:
+             returns an absolute path for the desktop-identical library scanner). -->
+        <activity
+            android:name="app.cadence.player.mobile.DirectoryPickerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.cadence" />
+
+        <!-- Foreground media playback service: notification shade / lock-screen transport
+             controls and process survival while audio plays. -->
+        <service
+            android:name="app.cadence.player.mobile.CadenceMediaService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+    </application>
+</manifest>

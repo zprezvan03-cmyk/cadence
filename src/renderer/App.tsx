@@ -14,6 +14,9 @@ import { PlaylistPicker } from "./app/PlaylistPicker";
 import { ShortcutsHelp } from "./app/ShortcutsHelp";
 import { TrackEditor } from "./features/library/TrackEditor";
 import { Sidebar } from "./app/Sidebar";
+import { BottomNav } from "./app/BottomNav";
+import { DebugLogPanel } from "./app/DebugLogPanel";
+import { startAndroidMediaSync } from "./audio/mediaService";
 import { useReducedMotion } from "./app/useMotionPreference";
 import { useWindowChrome, WindowTitleBar } from "./app/WindowTitleBar";
 import { useBootstrap } from "./app/useBootstrap";
@@ -113,6 +116,10 @@ export function App() {
   // Autofetch: lyrics lookup begins on every track change, whichever tab is open.
   useAutofetchLyrics();
   useLastFmScrobbler();
+  // Android only: notification/MediaSession sync + Kotlin transport/back handlers (no-op desktop).
+  useEffect(() => {
+    startAndroidMediaSync();
+  }, []);
 
   const settingsLoaded = useSettings(state => state.loaded);
   const folderCount = useLibrary(state => state.snapshot?.folders.length ?? null);
@@ -208,12 +215,14 @@ export function App() {
             </div>
           </main>
           {!immersive ? <PlayerBar /> : null}
+          {!immersive ? <BottomNav /> : null}
           <QueuePanel />
           <PlaylistPicker />
           <TrackEditor />
           <ShortcutsHelp />
           <AppToast />
           <Onboarding />
+          <DebugLogPanel />
         </div>
       )}
     </PlayerLayoutMotion>

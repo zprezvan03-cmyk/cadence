@@ -16,6 +16,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, Runtime};
+
+#[cfg(not(target_os = "android"))]
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::allowlist::MediaAllowlist;
@@ -40,6 +42,9 @@ fn extract_cli_audio_files(argv: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Focus/show the main window. Desktop-only: Android has a single always-visible activity and no
+/// tray or second-instance surface that would call this.
+#[cfg(not(target_os = "android"))]
 fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         if window.is_minimized().unwrap_or(false) {
@@ -82,6 +87,7 @@ fn clear_window_accent_border<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn register_media_shortcuts<R: Runtime>(app: &AppHandle<R>) {
     let bindings = [
         (Code::MediaPlayPause, "toggle"),
@@ -160,6 +166,7 @@ fn setup_macos_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
 fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -220,7 +227,11 @@ pub fn run() {
     let initial_argv: Vec<String> = std::env::args().collect();
     let initial_files = extract_cli_audio_files(&initial_argv);
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    // Desktop: single-instance file handoff, hardware media keys and shell opener.
+    #[cfg(not(target_os = "android"))]
+    let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             focus_main_window(app);
             let opened = extract_cli_audio_files(&argv);
@@ -234,7 +245,14 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_opener::init());
+
+    // Android: Kotlin bridge (runtime permissions, in-app directory picker, foreground media
+    // playback service with notification/lock-screen controls).
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_cadence::builder());
+
+    let builder = builder
         .register_asynchronous_uri_scheme_protocol("cadence-media", |ctx, request, responder| {
             let Some(state) = ctx.app_handle().try_state::<AppState>() else {
                 responder.respond(
@@ -301,13 +319,16 @@ pub fn run() {
                 pending_open_files: Mutex::new(initial_files),
             });
 
+            #[cfg(not(target_os = "android"))]
+            {
+                register_media_shortcuts(app.handle());
+                // Tray is a convenience surface; a tray failure (e.g. a desktop
+                // without a system tray) must never block app launch.
+                let _ = setup_tray(app.handle());
+            }
+
             #[cfg(target_os = "macos")]
             let _ = setup_macos_menu(app.handle());
-
-            register_media_shortcuts(app.handle());
-            // Tray is a convenience surface; a tray failure (e.g. a desktop
-            // without a system tray) must never block app launch.
-            let _ = setup_tray(app.handle());
 
             #[cfg(target_os = "windows")]
             clear_window_accent_border(app.handle());
@@ -352,7 +373,9 @@ pub fn run() {
             commands::cmd_window_is_fullscreen,
             commands::cmd_window_chrome_state,
             commands::cmd_list_system_fonts,
-        ])
+        ]);
+
+    builder
         .run(tauri::generate_context!())
         .expect("error while running Cadence Tauri application");
 }

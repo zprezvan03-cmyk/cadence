@@ -450,6 +450,8 @@ pub fn cmd_bootstrap(
         "win32"
     } else if cfg!(target_os = "macos") {
         "darwin"
+    } else if cfg!(target_os = "android") {
+        "android"
     } else {
         "linux"
     };
@@ -656,74 +658,103 @@ pub async fn cmd_write_user_json(
 pub async fn cmd_pick_folder(
     state: State<'_, AppState>,
 ) -> Result<Option<String>, String> {
-    let picked = tauri::async_runtime::spawn_blocking(|| {
-        rfd::FileDialog::new()
-            .set_title("Choose a music folder")
-            .pick_folder()
-    })
-    .await
-    .map_err(|e| e.to_string())?;
+    // Android has no usable native path picker under Scoped Storage; the renderer calls the
+    // `cadence` plugin's `pick_directory` command instead (see src/tauri/bridge.ts).
+    #[cfg(target_os = "android")]
+    {
+        let _ = state;
+        Err("Folder picking is handled by the Cadence Android bridge".to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let picked = tauri::async_runtime::spawn_blocking(|| {
+            rfd::FileDialog::new()
+                .set_title("Choose a music folder")
+                .pick_folder()
+        })
+        .await
+        .map_err(|e| e.to_string())?;
 
-    let Some(raw_path) = picked else {
-        return Ok(None);
-    };
-    let path = crate::allowlist::strip_verbatim_prefix(raw_path);
-    state.allowlist.add_root(&path);
-    Ok(Some(path.to_string_lossy().into_owned()))
+        let Some(raw_path) = picked else {
+            return Ok(None);
+        };
+        let path = crate::allowlist::strip_verbatim_prefix(raw_path);
+        state.allowlist.add_root(&path);
+        Ok(Some(path.to_string_lossy().into_owned()))
+    }
 }
 
 #[tauri::command]
 pub async fn cmd_pick_lyrics_file() -> Result<Option<PickedLyricsFile>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let picked = rfd::FileDialog::new()
-            .set_title("Choose a lyrics file")
-            .add_filter("Lyrics", &["ttml", "qrc", "lrc", "srt", "txt"])
-            .pick_file();
-        let Some(raw_path) = picked else {
-            return Ok(None);
-        };
-        let path = crate::allowlist::strip_verbatim_prefix(raw_path);
-        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        Ok(Some(PickedLyricsFile {
-            path: path.to_string_lossy().into_owned(),
-            text,
-        }))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    // Android: the renderer uses the `cadence` plugin's `pick_lyrics_file` (SAF document
+    // picker that returns the text directly).
+    #[cfg(target_os = "android")]
+    {
+        Err("Lyrics file picking is handled by the Cadence Android bridge".to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            let picked = rfd::FileDialog::new()
+                .set_title("Choose a lyrics file")
+                .add_filter("Lyrics", &["ttml", "qrc", "lrc", "srt", "txt"])
+                .pick_file();
+            let Some(raw_path) = picked else {
+                return Ok(None);
+            };
+            let path = crate::allowlist::strip_verbatim_prefix(raw_path);
+            let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            Ok(Some(PickedLyricsFile {
+                path: path.to_string_lossy().into_owned(),
+                text,
+            }))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
 }
 
 #[tauri::command]
 pub async fn cmd_pick_mv_file(state: State<'_, AppState>) -> Result<Option<PickedMvFile>, String> {
-    let picked = tauri::async_runtime::spawn_blocking(|| -> Result<Option<PathBuf>, String> {
-        let picked = rfd::FileDialog::new()
-            .set_title("Choose a music video file")
-            .add_filter("Video", MV_EXTENSIONS)
-            .pick_file();
-        let Some(raw_path) = picked else {
+    // Sidecar music-video files keep their desktop picker; Android cannot expose a usable
+    // filesystem path for a picked document, so the feature stays desktop-only there.
+    #[cfg(target_os = "android")]
+    {
+        let _ = state;
+        Err("Music video sidecars are not supported on Android".to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let picked = tauri::async_runtime::spawn_blocking(|| -> Result<Option<PathBuf>, String> {
+            let picked = rfd::FileDialog::new()
+                .set_title("Choose a music video file")
+                .add_filter("Video", MV_EXTENSIONS)
+                .pick_file();
+            let Some(raw_path) = picked else {
+                return Ok(None);
+            };
+            let path = crate::allowlist::strip_verbatim_prefix(raw_path);
+            let extension = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !MV_EXTENSIONS.contains(&extension.as_str()) {
+                return Err("Unsupported music video format".to_string());
+            }
+            Ok(Some(path))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        let Some(path) = picked else {
             return Ok(None);
         };
-        let path = crate::allowlist::strip_verbatim_prefix(raw_path);
-        let extension = path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if !MV_EXTENSIONS.contains(&extension.as_str()) {
-            return Err("Unsupported music video format".to_string());
-        }
-        Ok(Some(path))
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
-    let Some(path) = picked else {
-        return Ok(None);
-    };
-    state.allowlist.add_file(&path);
-    Ok(Some(PickedMvFile {
-        path: path.to_string_lossy().into_owned(),
-    }))
+        state.allowlist.add_file(&path);
+        Ok(Some(PickedMvFile {
+            path: path.to_string_lossy().into_owned(),
+        }))
+    }
 }
 
 #[tauri::command]
@@ -1051,23 +1082,34 @@ pub async fn cmd_decode_export_list(
                 lines.push(raw.clone());
             }
         }
-        if lines.is_empty() {
+        let lines_vec: Vec<String> = lines;
+        if lines_vec.is_empty() {
             return Err("No library files to export".to_string());
         }
 
-        let picked = rfd::FileDialog::new()
-            .set_title("Export problematic file list")
-            .add_filter("Text files", &["txt"])
-            .set_file_name("cadence-decode-problems.txt")
-            .save_file();
-        let Some(raw_path) = picked else {
-            return Ok(None);
-        };
-        let path = crate::allowlist::strip_verbatim_prefix(raw_path);
-        let mut content = lines.join("\n");
-        content.push('\n');
-        std::fs::write(&path, content.as_bytes()).map_err(|e| e.to_string())?;
-        Ok(Some(path.to_string_lossy().into_owned()))
+        // Android has no native save dialog (rfd is desktop-only); exporting the decode list
+        // stays a desktop diagnostic feature.
+        #[cfg(target_os = "android")]
+        {
+            let _ = lines_vec;
+            Err("Exporting the decode-problem list is not available on Android".to_string())
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let picked = rfd::FileDialog::new()
+                .set_title("Export problematic file list")
+                .add_filter("Text files", &["txt"])
+                .set_file_name("cadence-decode-problems.txt")
+                .save_file();
+            let Some(raw_path) = picked else {
+                return Ok(None);
+            };
+            let path = crate::allowlist::strip_verbatim_prefix(raw_path);
+            let mut content = lines_vec.join("\n");
+            content.push('\n');
+            std::fs::write(&path, content.as_bytes()).map_err(|e| e.to_string())?;
+            Ok(Some(path.to_string_lossy().into_owned()))
+        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1208,21 +1250,38 @@ pub fn cmd_http_abort(request_id: String, state: State<'_, AppState>) -> Result<
 
 #[tauri::command]
 pub fn cmd_shell_show_in_folder(path: String, state: State<'_, AppState>) -> Result<(), String> {
-    let resolved = state
-        .allowlist
-        .resolve_allowed_media(&path)
-        .or_else(|| state.allowlist.resolve_contained_artwork(&path))
-        .ok_or_else(|| "Path is outside library allowlist".to_string())?;
-    tauri_plugin_opener::reveal_item_in_dir(resolved).map_err(|e| e.to_string())
+    #[cfg(target_os = "android")]
+    {
+        let _ = (path, state);
+        Err("Revealing files in a folder is not available on Android".to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let resolved = state
+            .allowlist
+            .resolve_allowed_media(&path)
+            .or_else(|| state.allowlist.resolve_contained_artwork(&path))
+            .ok_or_else(|| "Path is outside library allowlist".to_string())?;
+        tauri_plugin_opener::reveal_item_in_dir(resolved).map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
 pub fn cmd_shell_open_external(url: String) -> Result<(), String> {
-    let parsed = url::Url::parse(&url).map_err(|_| "Invalid URL".to_string())?;
-    if parsed.scheme() != "https" && parsed.scheme() != "http" {
-        return Err("Only http(s) URLs may be opened externally".to_string());
+    #[cfg(target_os = "android")]
+    {
+        let _ = url;
+        // The renderer opens external links through the `cadence` plugin (`open_url`).
+        Err("External links are opened by the Cadence Android bridge".to_string())
     }
-    tauri_plugin_opener::open_url(parsed.as_str(), None::<&str>).map_err(|e| e.to_string())
+    #[cfg(not(target_os = "android"))]
+    {
+        let parsed = url::Url::parse(&url).map_err(|_| "Invalid URL".to_string())?;
+        if parsed.scheme() != "https" && parsed.scheme() != "http" {
+            return Err("Only http(s) URLs may be opened externally".to_string());
+        }
+        tauri_plugin_opener::open_url(parsed.as_str(), None::<&str>).map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]

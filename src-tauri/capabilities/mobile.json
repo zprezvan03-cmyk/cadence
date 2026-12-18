@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/schema.json",
+  "identifier": "mobile",
+  "description": "Android-only capability for the Cadence bridge plugin: scoped-storage and notification runtime permissions, the in-app music-folder picker, SAF lyrics import, external links, the foreground media playback service (notification + lock-screen transport controls) and the debug logger. The underlying Kotlin commands live in src-tauri/plugins/cadence.",
+  "local": true,
+  "windows": ["main"],
+  "platforms": ["android"],
+  "permissions": ["cadence:default"]
+}

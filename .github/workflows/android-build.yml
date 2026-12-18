@@ -1,0 +1,184 @@
+name: Android APK (arm64-v8a)
+
+# Cadence Android port — builds debug + release APKs for arm64-v8a (minSdk 29) on every push
+# that touches app code, and on demand via workflow_dispatch. Artifacts (APKs, SHA256SUMS,
+# source archive, branch patch) are uploaded for the release pipeline to hand off to Google
+# Drive; signing uses repository secrets when present and falls back to a debug-signed
+# release APK (with a one-time keystore bootstrap artifact) otherwise.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Which builds to produce
+        type: choice
+        options: [both, debug, release]
+        default: both
+  push:
+    branches: [arena/2aed1e40-cadence]
+    paths:
+      - "src-tauri/**"
+      - "src/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/android-build.yml"
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Branch point of arena/2aed1e40-cadence on feat/ui-3 (used for the delivery patch).
+  BASE_SHA: 056ee29481ad2a8e28edfc4f0619e232d64f2e07
+
+jobs:
+  build:
+    name: Build APK (debug + release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: JDK 21 (AGP 9)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Android SDK, platform 37, NDK 27
+        uses: android-actions/setup-android@v3
+      - name: Install SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;27.0.12077973"
+
+      - name: Rust toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust build cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Configure release signing
+        id: signing
+        env:
+          CADENCE_KEYSTORE_B64: ${{ secrets.CADENCE_KEYSTORE_B64 }}
+          CADENCE_KEYSTORE_PASSWORD: ${{ secrets.CADENCE_KEYSTORE_PASSWORD }}
+          CADENCE_KEY_ALIAS: ${{ secrets.CADENCE_KEY_ALIAS }}
+          CADENCE_KEY_PASSWORD: ${{ secrets.CADENCE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$CADENCE_KEYSTORE_B64" ]; then
+            printf '%s' "$CADENCE_KEYSTORE_B64" | base64 -d > src-tauri/gen/android/cadence-release.jks
+            cat > src-tauri/gen/android/keystore.properties <<EOF
+          storeFile=../cadence-release.jks
+          storePassword=$CADENCE_KEYSTORE_PASSWORD
+          keyAlias=$CADENCE_KEY_ALIAS
+          keyPassword=$CADENCE_KEY_PASSWORD
+          EOF
+            echo "Release signing: repository secrets."
+            echo "bootstrap=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::CADENCE_KEYSTORE_* secrets are missing — generating a bootstrap keystore (store the artifact as GitHub secrets AND back it up in Drive folder 03-signing-backup-PRIVATE, then delete the artifact)."
+            keytool -genkeypair -keystore src-tauri/gen/android/cadence-release.jks \
+              -alias cadence -keyalg RSA -keysize 4096 -validity 10950 \
+              -storepass cadence-rotate-me -keypass cadence-rotate-me \
+              -dname "CN=Cadence Android, OU=Build, O=Cadence, C=ID"
+            cat > src-tauri/gen/android/keystore.properties <<EOF
+          storeFile=../cadence-release.jks
+          storePassword=cadence-rotate-me
+          keyAlias=cadence
+          keyPassword=cadence-rotate-me
+          EOF
+            echo "bootstrap=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build debug APK
+        if: inputs.build != 'release'
+        run: npm run tauri -- android build --debug --apk --target aarch64
+
+      - name: Build release APK
+        if: inputs.build != 'debug'
+        run: npm run tauri -- android build --apk --target aarch64
+
+      - name: Collect APKs + checksums + source archive + patch
+        run: |
+          mkdir -p dist-android
+          find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -print -exec cp {} dist-android/ \;
+          test -n "$(ls -A dist-android/*.apk 2>/dev/null)" || { echo "No APK produced"; exit 1; }
+          (cd dist-android && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          git archive --format=tar.gz -o "dist-android/cadence-source-${GITHUB_SHA}.tar.gz" HEAD
+          git diff "${BASE_SHA}...HEAD" > "dist-android/android-port-${GITHUB_SHA}.patch"
+          ls -la dist-android
+
+      - name: Upload signing bootstrap (first run only)
+        if: steps.signing.outputs.bootstrap == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: signing-bootstrap-PRIVATE
+          path: |
+            src-tauri/gen/android/cadence-release.jks
+            src-tauri/gen/android/keystore.properties
+          retention-days: 1
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cadence-android-${{ github.sha }}
+          path: dist-android/
+          if-no-files-found: error
+
+  desktop-guard:
+    name: Desktop guard (host cargo check + frontend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Linux WebKit/GTK dependencies (Tauri host build)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev
+
+      - name: Rust toolchain (host)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust build cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck + CI test subset + renderer build
+        run: |
+          npm run typecheck
+          npm test -- tests/unit/lyricsAi.test.ts tests/unit/parseLyrics.test.ts
+          npm run build
+
+      - name: cargo check (desktop cfg)
+        run: cargo check --manifest-path src-tauri/Cargo.toml

@@ -127,7 +127,9 @@ export function ProgressBar({ className = "" }: { className?: string }) {
             style={{ transform: `scaleX(${progress})`, transition: scrub !== null ? "none" : `transform ${GLIDE_MS}ms cubic-bezier(0.22, 1, 0.36, 1)` }}
           />
         </div>
-        <div className="np-progress__knob" style={{ left: `${progress * 100}%` }} data-testid="np-progress-knob">
+        {/* Position via transform only: the knob reads --np-progress against the bar's inline
+            container (cqw units), so the clock never triggers layout — only compositor work. */}
+        <div className="np-progress__knob" data-testid="np-progress-knob">
           <span className="np-progress__knob-dot" />
         </div>
       </div>

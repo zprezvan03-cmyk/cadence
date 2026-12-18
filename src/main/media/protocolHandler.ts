@@ -13,6 +13,7 @@ import {
   win32Path,
   type PathPlatform,
 } from "./allowlist";
+import { isAndroid } from "../../shared/platform";
 
 export const MEDIA_SCHEME = "cadence-media";
 
@@ -62,6 +63,12 @@ export function toMediaUrl(path: string, kind: "file" | "art" = "file", platform
 /**
  * Formats a `cadence-media` URL for Tauri's URI scheme router:
  * - Windows WebView2 maps custom protocols to `http://<scheme>.localhost/<path>`
+ * - Android's WebView has no custom-scheme API at all, so wry serves registered schemes through
+ *   the same `http(s)://<scheme>.localhost/<path>` workaround: its request handler reverts the
+ *   URL back to `cadence-media://localhost/<path>` before our protocol handler runs
+ *   (`wry::custom_protocol_workaround`). The app page itself is served over `http://tauri.localhost`,
+ *   so `http://` here is same-origin-scheme and never hits the network stack (the request is
+ *   intercepted in-process).
  * - macOS / Linux map custom protocols to `<scheme>://localhost/<path>`
  */
 export function toTauriMediaUrl(
@@ -72,7 +79,7 @@ export function toTauriMediaUrl(
   const pathApi = resolvePathApi(platform, path);
   const normalized = pathApi === win32Path ? pathApi.resolve(stripWindowsDevicePrefix(path)) : pathApi.resolve(path);
   const encoded = encodePath(normalized);
-  if (platform === "win32") {
+  if (platform === "win32" || isAndroid()) {
     return `http://${MEDIA_SCHEME}.localhost/${kind}/${encoded}`;
   }
   return `${MEDIA_SCHEME}://localhost/${kind}/${encoded}`;

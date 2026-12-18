@@ -2572,7 +2572,11 @@ braccato-lyrics[data-lyrics-reduced="true"] .blyrics-container {
   border-radius: 999px;
   background: var(--np-progress-track);
   cursor: pointer;
+  /* Scrub lock: gestures that start on the timeline (including its taller hit strip) never
+     scroll the page. Also turns the bar into a size container so the knob can position with
+     cqw-based transforms instead of `left`. */
   touch-action: none;
+  container-type: inline-size;
 }
 
 /* A taller hit area than the 4px track, as in the reference. */
@@ -2609,10 +2613,13 @@ braccato-lyrics[data-lyrics-reduced="true"] .blyrics-container {
 .np-progress__knob {
   position: absolute;
   top: 50%;
+  left: 0;
   width: 20px;
   height: 20px;
   margin: -10px 0 0 -10px;
-  will-change: left;
+  /* --np-progress (0..1) × bar width in container units → compositor-only motion. */
+  transform: translateX(calc(var(--np-progress, 0) * 100cqw));
+  will-change: transform;
 }
 
 .np-progress__knob-dot {

@@ -297,6 +297,21 @@ export class AudioEngine {
   private startFrameLoop(): void {
     if (this.frameHandle !== null) return;
     const tick = (timestamp: number) => {
+      if (document.hidden) {
+        // Background (Android picture-in-audio / screen off): the audio element keeps playing
+        // while rAF is normally suspended. If a resumed WebView still delivers frames, drop to
+        // 1 Hz instead of the interactive cadence so background playback barely costs CPU.
+        if (timestamp - this.lastEmit > 1000) {
+          this.lastEmit = timestamp;
+          this.emitTime();
+        }
+        if (this.element.paused) {
+          this.frameHandle = null;
+          return;
+        }
+        this.frameHandle = requestAnimationFrame(tick);
+        return;
+      }
       if (timestamp - this.lastEmit > 100) {
         this.lastEmit = timestamp;
         this.emitTime();

@@ -15,10 +15,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
-tauri-plugin-single-instance = "2"
-tauri-plugin-global-shortcut = "2"
-tauri-plugin-opener = "2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 base64 = "0.22"
@@ -27,9 +23,26 @@ symphonia = { version = "0.5.5", default-features = false, features = ["alac", "
 percent-encoding = "2.3"
 url = "2.5"
 tokio = { version = "1", features = ["macros", "sync", "time", "rt"] }
-reqwest = { version = "0.12", features = ["gzip"] }
 rusqlite = { version = "0.38", features = ["bundled"] }
+
+# Desktop-only surface (tray, global media shortcuts, single-instance handoff, opener, native
+# file dialogs) is gated away from Android so the mobile target never compiles muda/tray-icon,
+# global-hotkey or rfd backends. Features below are mutually exclusive per target, so the
+# `tray-icon` feature is never unified into an aarch64-linux-android build.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-opener = "2"
 rfd = "0.16"
+reqwest = { version = "0.12", features = ["gzip"] }
+
+# Android target: plain tauri (no tray), the Cadence mobile bridge plugin (Kotlin permissions,
+# directory picker, foreground media service), and rustls so the NDK build never needs OpenSSL.
+[target.'cfg(target_os = "android")'.dependencies]
+tauri = { version = "2" }
+tauri-plugin-cadence = { path = "plugins/cadence" }
+reqwest = { version = "0.12", default-features = false, features = ["gzip", "rustls-tls"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_Graphics_Dwm"] }
@@ -43,6 +56,8 @@ symphonia-format-isomp4 = { path = "../vendor/symphonia-format-isomp4" }
 [profile.release]
 panic = "abort"
 codegen-units = 1
-lto = true
+# Thin LTO keeps release link times (and CI wall time) bounded while preserving most of the
+# size win of full LTO on the arm64-v8a APK; desktop release builds stay healthy with it.
+lto = "thin"
 opt-level = "s"
 strip = true

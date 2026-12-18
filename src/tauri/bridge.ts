@@ -31,6 +31,7 @@ import type {
   WindowChromeState,
 } from "../shared/types";
 import { isPathInside, type PathPlatform } from "../main/media/allowlist";
+import { isAndroid, platformKindFromBootstrap, setRuntimePlatformKind } from "../shared/platform";
 import { toTauriMediaUrl } from "../main/media/protocolHandler";
 import { createArtistImageFetch } from "../main/media/imageFetch";
 import { SettingsCore } from "../main/settingsCore";
@@ -291,8 +292,51 @@ export interface InstalledTauriBridge {
   dispose: () => void;
 }
 
+/**
+ * Android storage gate: returns true when Cadence may read the shared storage the library
+ * scanner walks. API 30+ deep-links to the All-files access settings page (the user toggles
+ * and returns), API 29 shows the classic runtime dialog — both paths are awaited through
+ * visibility/poll cycles before the folder picker opens.
+ */
+async function ensureAndroidStorageAccess(): Promise<boolean> {
+  const check = async (): Promise<boolean> => {
+    try {
+      const res = await invoke<{ granted: boolean }>("plugin:cadence|check_storage_access");
+      return res.granted;
+    } catch {
+      return false;
+    }
+  };
+  if (await check()) return true;
+  try {
+    await invoke("plugin:cadence|request_storage_access");
+  } catch {
+    return false;
+  }
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    await new Promise<void>(resolve => {
+      const done = () => {
+        document.removeEventListener("visibilitychange", onVis);
+        window.clearTimeout(timer);
+        resolve();
+      };
+      const onVis = () => {
+        if (document.visibilityState === "visible") done();
+      };
+      const timer = window.setTimeout(done, 2_000);
+      document.addEventListener("visibilitychange", onVis);
+    });
+    if (document.visibilityState === "visible" && (await check())) return true;
+  }
+  return false;
+}
+
 export async function installTauriBridge(): Promise<InstalledTauriBridge> {
   const bootstrap = await invoke<BootstrapPayload>("cmd_bootstrap");
+  // Authoritative platform switch: Rust reports `std::env::consts::OS`, which is "android" inside
+  // the APK. Everything below routes desktop-only commands accordingly.
+  setRuntimePlatformKind(platformKindFromBootstrap(bootstrap.platform));
   // Captured before the first render so an undecorated (custom title bar) window does not flash a
   // gapless layout for a frame while the async chrome state is still in flight.
   const initialWindowChrome: WindowChromeState = {
@@ -747,7 +791,22 @@ export async function installTauriBridge(): Promise<InstalledTauriBridge> {
       },
 
       async addFolder() {
-        const picked = await invoke<string | null>("cmd_pick_folder");
+        let picked: string | null = null;
+        if (isAndroid()) {
+          // Scoped Storage: gate on all-files access (API 30+ opens the system settings page,
+          // API 29 shows the runtime dialog), then open the in-app folder browser which returns
+          // an absolute path for the desktop-identical scanner.
+          try {
+            const granted = await ensureAndroidStorageAccess();
+            if (!granted) return { canceled: true, folders: store.getFolders() };
+            const res = await invoke<{ path: string }>("plugin:cadence|pick_directory");
+            picked = res.path;
+          } catch {
+            return { canceled: true, folders: store.getFolders() };
+          }
+        } else {
+          picked = await invoke<string | null>("cmd_pick_folder");
+        }
         if (!picked) {
           return { canceled: true, folders: store.getFolders() };
         }
@@ -1327,6 +1386,10 @@ export async function installTauriBridge(): Promise<InstalledTauriBridge> {
       },
 
       async exportFileList(paths: string[]) {
+        if (isAndroid()) {
+          // No native save dialog on Android; the decode-problem export stays desktop-only.
+          return { canceled: true };
+        }
         const savedPath = await invoke<string | null>("cmd_decode_export_list", { paths });
         return savedPath ? { canceled: false, path: savedPath } : { canceled: true };
       },
@@ -1334,20 +1397,44 @@ export async function installTauriBridge(): Promise<InstalledTauriBridge> {
 
     app: {
       async openExternal(url: string): Promise<void> {
+        if (isAndroid()) {
+          await invoke("plugin:cadence|open_url", { url });
+          return;
+        }
         await invoke("cmd_shell_open_external", { url });
       },
 
-      async openPath(path: string): Promise<void> {
-        await invoke("cmd_shell_show_in_folder", { path });
+      async openPath(_path: string): Promise<void> {
+        if (isAndroid()) {
+          // There is no file-manager "reveal" on Android; callers hide this action on mobile.
+          throw new Error("Revealing paths is not available on Android");
+        }
+        await invoke("cmd_shell_show_in_folder", { path: _path });
       },
 
       async chooseLyricsFile(_trackId: number) {
+        if (isAndroid()) {
+          try {
+            const picked = await invoke<{ path: string; text: string }>(
+              "plugin:cadence|pick_lyrics_file",
+            );
+            if (!picked) return { canceled: true };
+            return { canceled: false, path: picked.path, text: picked.text };
+          } catch {
+            // The Kotlin side rejects with "canceled" when the SAF picker is dismissed.
+            return { canceled: true };
+          }
+        }
         const picked = await invoke<{ path: string; text: string } | null>("cmd_pick_lyrics_file");
         if (!picked) return { canceled: true };
         return { canceled: false, path: picked.path, text: picked.text };
       },
 
       async chooseMvFile(_trackId: number) {
+        if (isAndroid()) {
+          // Music-video sidecars are a desktop file-dialog flow; the Android UI hides it.
+          return { canceled: true };
+        }
         const picked = await invoke<{ path: string } | null>("cmd_pick_mv_file");
         if (!picked) return { canceled: true };
         return {

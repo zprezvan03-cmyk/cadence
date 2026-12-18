@@ -1,0 +1,21 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+Cadence Android bridge: storage/notification runtime permissions, the in-app
+music-folder picker, external links, the foreground media playback service
+(notification + lock-screen transport controls) and the debug logger.
+"""
+permissions = [
+  "allow-check-storage-access",
+  "allow-request-storage-access",
+  "allow-check-notification-permission",
+  "allow-request-notification-permission",
+  "allow-pick-directory",
+  "allow-pick-lyrics-file",
+  "allow-open-url",
+  "allow-media-update",
+  "allow-media-stop",
+  "allow-log",
+  "allow-debug-state",
+]

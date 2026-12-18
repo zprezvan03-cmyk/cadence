@@ -1,0 +1,16 @@
+[package]
+name = "tauri-plugin-cadence"
+version = "0.1.0"
+edition = "2021"
+links = "tauri-plugin-cadence"
+description = "Cadence Android bridge: runtime permissions, in-app directory picker, and the foreground media playback service (notification + lock-screen controls)."
+license = "GPL-3.0-only"
+# The crate is only ever built for the Android target (see src-tauri/Cargo.toml target gating).
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2" }

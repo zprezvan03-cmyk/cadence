@@ -11,3 +11,6 @@ test-results/
 .e2e-artifacts/
 *.tsbuildinfo
 .artifacts/
+# Local stub toolchain used only to bootstrap `tauri android init` in a network-restricted
+# sandbox (never a real toolchain — see DECISIONS_LOG.md D-005).
+.tools/
