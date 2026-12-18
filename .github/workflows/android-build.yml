@@ -246,7 +246,10 @@ jobs:
           git config user.name "cadence-ci"
           git config user.email "ci@cadence.local"
           git add -f delivery
-          git diff --cached --quiet && echo "delivery unchanged" && exit 0
+          if git diff --cached --quiet; then
+            echo "delivery unchanged"
+            exit 0
+          fi
           git commit -m "ci: deliver Android build artifacts [skip ci]"
           git push origin "HEAD:arena/2aed1e40-cadence"
 
@@ -261,7 +264,10 @@ jobs:
           git config user.name "cadence-ci"
           git config user.email "ci@cadence.local"
           git add -f ci-diagnostics
-          git diff --cached --quiet && echo "no diagnostics to commit" && exit 0
+          if git diff --cached --quiet; then
+            echo "no diagnostics to commit"
+            exit 0
+          fi
           git commit -m "ci: publish build diagnostics from failed run [skip ci]"
           git push origin "HEAD:arena/2aed1e40-cadence"
 
