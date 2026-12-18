@@ -50,6 +50,38 @@ fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Windows paints an accent-coloured frame around the active window (the blue edge on every
+/// side, plus the caption strip along the top); clear the border and pin the caption to the
+/// window's own background colour so no accent line survives on any side.
+#[cfg(target_os = "windows")]
+fn clear_window_accent_border<R: Runtime>(app: &AppHandle<R>) {
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE,
+        DWMWA_TEXT_COLOR,
+    };
+
+    let Some(window) = app.get_webview_window("main") else { return };
+    let Ok(hwnd) = window.hwnd() else { return };
+    // COLORREF packs bytes as 0x00BBGGRR: caption matches the window background (#08080b in
+    // tauri.conf.json) and its text the app's foreground (#f5f4f3).
+    for (attribute, color) in [
+        (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE),
+        (DWMWA_CAPTION_COLOR, 0x0008_080B),
+        (DWMWA_TEXT_COLOR, 0x00F3_F4F5),
+    ] {
+        let value = COLORREF(color);
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                attribute,
+                &value as *const COLORREF as *const std::ffi::c_void,
+                std::mem::size_of::<COLORREF>() as u32,
+            )
+        };
+    }
+}
+
 fn register_media_shortcuts<R: Runtime>(app: &AppHandle<R>) {
     let bindings = [
         (Code::MediaPlayPause, "toggle"),
@@ -276,6 +308,9 @@ pub fn run() {
             // Tray is a convenience surface; a tray failure (e.g. a desktop
             // without a system tray) must never block app launch.
             let _ = setup_tray(app.handle());
+
+            #[cfg(target_os = "windows")]
+            clear_window_accent_border(app.handle());
 
             Ok(())
         })
