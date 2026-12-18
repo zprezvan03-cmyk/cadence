@@ -1,6 +1,18 @@
 # Changelog
 
 Branch: `feat/ui-3`
+Date: 2026-12-18
+
+## fix(ui): derive accent-soft/strong and the Neon lyrics glow from the global accent token
+
+- Changing the accent colour only recoloured part of the UI: the bootstrap writes `--accent` inline on `:root`, but `--accent-soft` (`rgba(255, 61, 113, 0.16)`) and `--accent-strong` (`#ff5c86`) were hardcoded to the default accent's channels, so every surface consuming those tokens — active icon buttons, current track/queue row, links, settings-tab icons, the mini-player drag icon, dock/studio toggles and the studio primary button — stayed on the default pink after picking e.g. blue. Both tokens now derive from `var(--accent)` via `color-mix` (16% transparent, and 84% towards white, which reproduces the original strong tint at the default accent), so the single existing token write recolours everything immediately with no restart and no new theme variable.
+- The same baked-in default pink lived in a separate layer: the Cadence-original Neon lyrics theme set its glow to `rgb(255 61 113 / 0.55)` (and a matching pink translated-line tint). Its glow and tint now derive from `var(--accent)` too — identical at the default accent, recoloured with the global accent otherwise — while Midnight keeps its identity blue. Icons needed no changes (Lucide strokes and the one inline SVG already use `currentColor`; their colour comes from the CSS tokens above), and portals/mini-player inherit the `:root` tokens.
+- Semantic colours are deliberately untouched: `--danger`/`error-banner`/error texts, decode error kinds, the studio Delete button, Last.fm errors, the conventional Windows close-button reds, and the intentionally white fullscreen progress all stay as they were. Artwork-derived colours (Kawarp shader, Now Playing track accent with the app accent as fallback) are per-album by design and unchanged.
+- Verification: `npm run typecheck` and `npm run build` passed; full unit suite 656 passed / 3 failed (the pre-existing baseline), including 5 new tests (`accentTokens.test.ts` contracts the derived tokens, the absence of the default's channels, and the semantic-colour independence; `themes.test.ts` contracts the Neon wiring). Runtime-verified in the system Chrome against the real `global.css`: writing `--accent: #2563eb` inline recolours soft/strong, links, the active icon button and a body-appended (portal-like) node, plus the Neon glow, while the error banner stays `rgba(255, 93, 93, 0.13)`. Portable Windows build produced and relaunched (`package:win:portable`).
+
+---
+
+Branch: `feat/ui-3`
 Date: 2026-12-17
 
 ## `b23f08e` fix(home): rank Home Top Tracks by the same history aggregate as Stats

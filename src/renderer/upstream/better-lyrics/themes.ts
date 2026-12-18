@@ -41,13 +41,17 @@ const cadenceMidnight = `
 `;
 
 const cadenceNeon = `
-/* Cadence original: high-contrast accent glow for the active line. */
+/* Cadence original: high-contrast accent glow for the active line. The glow and the
+   translated-line tint derive from the global --accent token instead of baking in the
+   default accent's channels, so picking another accent recolours this theme too (at
+   the default accent they resolve to the original pink glow and its light tint).
+   --accent is set inline on :root and inherits into the lyrics host. */
 .blyrics-container {
   --blyrics-font-weight: 800;
   --blyrics-lyric-active-color: #ffffff;
   --blyrics-lyric-inactive-color: rgb(255 255 255 / var(--blyrics-inactive-opacity, 0.22));
-  --blyrics-glow-color: rgb(255 61 113 / 0.55);
-  --blyrics-translated-color: rgb(255 190 210 / 0.75);
+  --blyrics-glow-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  --blyrics-translated-color: color-mix(in srgb, color-mix(in srgb, var(--accent) 33%, #fff) 75%, transparent);
   --blyrics-font-size: 3.4rem;
 }
 `;

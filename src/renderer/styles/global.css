@@ -22,8 +22,13 @@
   --text-dim: #b5b3b8;
   --text-faint: #939197;
   --accent: #ff3d71;
-  --accent-soft: rgba(255, 61, 113, 0.16);
-  --accent-strong: #ff5c86;
+  /* Derived from --accent (never hardcode the default's channels here): the bootstrap
+     writes only --accent inline on :root, so soft/strong must follow it, or every
+     --accent-soft/--accent-strong surface (active icons, tracks, queue, links, settings
+     tabs) stays on the default pink after the user picks another accent. The 84% mix
+     reproduces the original strong tint at the default accent. */
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --accent-strong: color-mix(in srgb, var(--accent) 84%, #fff);
   --success: #35d07f;
   --danger: #ff7777;
   --radius: 10px;

@@ -89,6 +89,13 @@ describe("buildThemeCss opacity derivations", () => {
     expect(css).toContain("rgb(255 255 255 / var(--blyrics-inactive-opacity, 0.28))");
     expect(css.match(/--blyrics-lyric-active-color:/g)).toHaveLength(1);
   });
+
+  it("wires the Neon glow and translated tint to the global accent, not the baked-in default", () => {
+    const css = buildThemeCss(settings({ themeId: "neon" }));
+    expect(css).toContain("--blyrics-glow-color: color-mix(in srgb, var(--accent) 55%, transparent);");
+    expect(css).toContain("--blyrics-translated-color: color-mix(in srgb, color-mix(in srgb, var(--accent) 33%, #fff) 75%, transparent);");
+    expect(css).not.toContain("255 61 113");
+  });
 });
 
 
