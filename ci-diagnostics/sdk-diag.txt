@@ -1,0 +1,125 @@
+### Android SDK step diagnostics
+```bash
++ SDK_ROOT=/usr/local/lib/android/sdk
++ echo SDK_ROOT=/usr/local/lib/android/sdk
+SDK_ROOT=/usr/local/lib/android/sdk
++ ls -la /usr/local/lib/android/sdk
+total 76
+drwxrwxrwx 11 root root  4096 Dec 14 21:42 .
+drwxr-xr-x  3 root root  4096 Dec 14 21:39 ..
+-rw-r--r--  1 root root    16 Dec 14 21:42 .knownPackages
+drwxrwxrwx  2 root root  4096 Dec 14 21:42 .temp
+drwxrwxrwx  8 root root  4096 Dec 14 21:39 build-tools
+drwxrwxrwx  4 root root  4096 Dec 14 21:42 cmake
+drwxrwxrwx  3 root root  4096 Dec 14 21:39 cmdline-tools
+drwxrwxrwx  4 root root  4096 Dec 14 21:42 extras
+drwxrwxrwx  2 root root  4096 Dec 14 21:39 licenses
+drwxrwxrwx  5 root root  4096 Dec 14 21:42 ndk
+-rw-r--r--  1 root root 24974 Dec 14 21:42 packages-list.txt
+drwxrwxrwx  3 root root  4096 Dec 14 21:39 platform-tools
+drwxrwxrwx 22 root root  4096 Dec 14 21:41 platforms
++ curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
++ sudo mkdir -p /usr/local/lib/android/sdk/cmdline-tools
++ sudo rm -rf /usr/local/lib/android/sdk/cmdline-tools/latest-fresh /usr/local/lib/android/sdk/cmdline-tools/latest
++ sudo unzip -qo /tmp/cmdline-tools.zip -d /usr/local/lib/android/sdk/cmdline-tools
++ sudo mv /usr/local/lib/android/sdk/cmdline-tools/cmdline-tools /usr/local/lib/android/sdk/cmdline-tools/latest
++ SDKMANAGER=/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager
++ echo 'Using /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager'
+Using /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager
++ /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/usr/local/lib/android/sdk --version
+Warning: This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.
+12.0
+
++ /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/usr/local/lib/android/sdk --list
++ grep -E 'platforms;android-3[0-9]|build-tools;3[0-9]|ndk;2[0-9]'
++ head -n 80
+  build-tools;34.0.0                 | 34.0.0        | Android SDK Build-Tools 34       | build-tools/34.0.0                
+  build-tools;35.0.0                 | 35.0.0        | Android SDK Build-Tools 35       | build-tools/35.0.0                
+  build-tools;35.0.1                 | 35.0.1        | Android SDK Build-Tools 35.0.1   | build-tools/35.0.1                
+  build-tools;36.0.0                 | 36.0.0        | Android SDK Build-Tools 36       | build-tools/36.0.0                
+  build-tools;36.1.0                 | 36.1.0        | Android SDK Build-Tools 36.1     | build-tools/36.1.0                
+  build-tools;37.0.0                 | 37.0.0        | Android SDK Build-Tools 37       | build-tools/37.0.0                
+  ndk;27.3.13750724                  | 27.3.13750724 | NDK (Side by side) 27.3.13750724 | ndk/27.3.13750724                 
+  ndk;29.0.14206865                  | 29.0.14206865 | NDK (Side by side) 29.0.14206865 | ndk/29.0.14206865                 
+  platforms;android-34               | 3             | Android SDK Platform 34          | platforms/android-34              
+  platforms;android-34-ext10         | 1             | Android SDK Platform 34-ext10    | platforms/android-34-ext10        
+  platforms;android-34-ext11         | 1             | Android SDK Platform 34-ext11    | platforms/android-34-ext11        
+  platforms;android-34-ext12         | 1             | Android SDK Platform 34-ext12    | platforms/android-34-ext12        
+  platforms;android-34-ext8          | 1             | Android SDK Platform 34-ext8     | platforms/android-34-ext8         
+  platforms;android-35               | 2             | Android SDK Platform 35          | platforms/android-35              
+  platforms;android-35-ext14         | 1             | Android SDK Platform 35-ext14    | platforms/android-35-ext14        
+  platforms;android-35-ext15         | 1             | Android SDK Platform 35-ext15    | platforms/android-35-ext15        
+  platforms;android-36               | 2             | Android SDK Platform 36          | platforms/android-36              
+  platforms;android-36-ext18         | 1             | Android SDK Platform 36-ext18    | platforms/android-36-ext18        
+  platforms;android-36-ext19         | 1             | Android SDK Platform 36-ext19    | platforms/android-36-ext19        
+  platforms;android-36.1             | 1             | Android SDK Platform 36.1        | platforms/android-36.1            
+  platforms;android-37.0             | 2             | Android SDK Platform 37.0        | platforms/android-37.0            
+  platforms;android-37.1             | 1             | Android SDK Platform 37.1        | platforms/android-37.1            
+  platforms;android-37.2             | 2             | Android SDK Platform 37.2        | platforms/android-37.2            
+  platforms;android-37.2-beta1       | 1             | Android SDK Platform 37.2-beta1  | platforms/android-37.2-beta1      
+  platforms;android-37.2-beta2       | 2             | Android SDK Platform 37.2-beta2  | platforms/android-37.2-beta2      
+  platforms;android-37.2-beta3       | 3             | Android SDK Platform 37.2-beta3  | platforms/android-37.2-beta3      
+  platforms;android-37.2-ext25       | 1             | Android SDK Platform 37.2-ext25  | platforms/android-37.2-ext25      
+  platforms;android-38.0-beta1       | 1             | Android SDK Platform 38.0-beta1  | platforms/android-38.0-beta1      
+  build-tools;30.0.0                                                              | 30.0.0            | Android SDK Build-Tools 30                                                      
+  build-tools;30.0.1                                                              | 30.0.1            | Android SDK Build-Tools 30.0.1                                                  
+  build-tools;30.0.2                                                              | 30.0.2            | Android SDK Build-Tools 30.0.2                                                  
+  build-tools;30.0.3                                                              | 30.0.3            | Android SDK Build-Tools 30.0.3                                                  
+  build-tools;31.0.0                                                              | 31.0.0            | Android SDK Build-Tools 31                                                      
+  build-tools;32.0.0                                                              | 32.0.0            | Android SDK Build-Tools 32                                                      
+  build-tools;32.1.0-rc1                                                          | 32.1.0 rc1        | Android SDK Build-Tools 32.1-rc1                                                
+  build-tools;33.0.0                                                              | 33.0.0            | Android SDK Build-Tools 33                                                      
+  build-tools;33.0.1                                                              | 33.0.1            | Android SDK Build-Tools 33.0.1                                                  
+  build-tools;33.0.2                                                              | 33.0.2            | Android SDK Build-Tools 33.0.2                                                  
+  build-tools;33.0.3                                                              | 33.0.3            | Android SDK Build-Tools 33.0.3                                                  
+  build-tools;34.0.0                                                              | 34.0.0            | Android SDK Build-Tools 34                                                      
+  build-tools;34.0.0-rc1                                                          | 34.0.0 rc1        | Android SDK Build-Tools 34-rc1                                                  
+  build-tools;34.0.0-rc2                                                          | 34.0.0 rc2        | Android SDK Build-Tools 34-rc2                                                  
+  build-tools;34.0.0-rc3                                                          | 34.0.0 rc3        | Android SDK Build-Tools 34-rc3                                                  
+  build-tools;35.0.0                                                              | 35.0.0            | Android SDK Build-Tools 35                                                      
+  build-tools;35.0.0-rc1                                                          | 35.0.0 rc1        | Android SDK Build-Tools 35-rc1                                                  
+  build-tools;35.0.0-rc2                                                          | 35.0.0 rc2        | Android SDK Build-Tools 35-rc2                                                  
+  build-tools;35.0.0-rc3                                                          | 35.0.0 rc3        | Android SDK Build-Tools 35-rc3                                                  
+  build-tools;35.0.0-rc4                                                          | 35.0.0 rc4        | Android SDK Build-Tools 35-rc4                                                  
+  build-tools;35.0.1                                                              | 35.0.1            | Android SDK Build-Tools 35.0.1                                                  
+  build-tools;36.0.0                                                              | 36.0.0            | Android SDK Build-Tools 36                                                      
+  build-tools;36.0.0-rc1                                                          | 36.0.0 rc1        | Android SDK Build-Tools 36-rc1                                                  
+  build-tools;36.0.0-rc3                                                          | 36.0.0 rc3        | Android SDK Build-Tools 36-rc3                                                  
+  build-tools;36.0.0-rc4                                                          | 36.0.0 rc4        | Android SDK Build-Tools 36-rc4                                                  
+  build-tools;36.0.0-rc5                                                          | 36.0.0 rc5        | Android SDK Build-Tools 36-rc5                                                  
+  build-tools;36.1.0                                                              | 36.1.0            | Android SDK Build-Tools 36.1                                                    
+  build-tools;36.1.0-rc1                                                          | 36.1.0 rc1        | Android SDK Build-Tools 36.1-rc1                                                
+  build-tools;37.0.0                                                              | 37.0.0            | Android SDK Build-Tools 37                                                      
+  build-tools;37.0.0-rc1                                                          | 37.0.0 rc1        | Android SDK Build-Tools 37-rc1                                                  
+  build-tools;37.0.0-rc2                                                          | 37.0.0 rc2        | Android SDK Build-Tools 37-rc2                                                  
+  build-tools;38.0.0-rc1                                                          | 38.0.0 rc1        | Android SDK Build-Tools 38-rc1                                                  
+  build-tools;38.0.0-rc2                                                          | 38.0.0 rc2        | Android SDK Build-Tools 38-rc2                                                  
+  ndk;20.0.5594570                                                                | 20.0.5594570      | NDK (Side by side) 20.0.5594570                                                 
+  ndk;20.1.5948944                                                                | 20.1.5948944      | NDK (Side by side) 20.1.5948944                                                 
+  ndk;21.0.6113669                                                                | 21.0.6113669      | NDK (Side by side) 21.0.6113669                                                 
+  ndk;21.1.6352462                                                                | 21.1.6352462      | NDK (Side by side) 21.1.6352462                                                 
+  ndk;21.2.6472646                                                                | 21.2.6472646      | NDK (Side by side) 21.2.6472646                                                 
+  ndk;21.3.6528147                                                                | 21.3.6528147      | NDK (Side by side) 21.3.6528147                                                 
+  ndk;21.4.7075529                                                                | 21.4.7075529      | NDK (Side by side) 21.4.7075529                                                 
+  ndk;22.0.7026061                                                                | 22.0.7026061      | NDK (Side by side) 22.0.7026061                                                 
+  ndk;22.1.7171670                                                                | 22.1.7171670      | NDK (Side by side) 22.1.7171670                                                 
+  ndk;23.0.7599858                                                                | 23.0.7599858      | NDK (Side by side) 23.0.7599858                                                 
+  ndk;23.1.7779620                                                                | 23.1.7779620      | NDK (Side by side) 23.1.7779620                                                 
+  ndk;23.2.8568313                                                                | 23.2.8568313      | NDK (Side by side) 23.2.8568313                                                 
+  ndk;24.0.8215888                                                                | 24.0.8215888      | NDK (Side by side) 24.0.8215888                                                 
+  ndk;25.0.8775105                                                                | 25.0.8775105      | NDK (Side by side) 25.0.8775105                                                 
+  ndk;25.1.8937393                                                                | 25.1.8937393      | NDK (Side by side) 25.1.8937393                                                 
+  ndk;25.2.9519653                                                                | 25.2.9519653      | NDK (Side by side) 25.2.9519653                                                 
+  ndk;26.0.10792818                                                               | 26.0.10792818     | NDK (Side by side) 26.0.10792818                                                
+  ndk;26.1.10909125                                                               | 26.1.10909125     | NDK (Side by side) 26.1.10909125                                                
+  ndk;26.2.11394342                                                               | 26.2.11394342     | NDK (Side by side) 26.2.11394342                                                
+grep: write error: Broken pipe
++ true
++ /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/usr/local/lib/android/sdk --licenses
++ yes
+yes: standard output: Broken pipe
++ true
++ /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/usr/local/lib/android/sdk --install 'platforms;android-37' 'build-tools;37.0.0' 'ndk;27.0.12077973'
+Warning: This version only understands SDK XML versions up to 3 but an SDK XML file of version 4 was encountered. This can happen if you use versions of Android Studio and the command-line tools that were released at different times.
+Loading package information...                                                  Loading local repository...                                                     [                                       ] 3% Loading local repository...        [                                       ] 3% Fetch remote repository...         [=                                      ] 3% Fetch remote repository...         [=                                      ] 4% Fetch remote repository...         [=                                      ] 5% Fetch remote repository...         [==                                     ] 5% Fetch remote repository...         [==                                     ] 6% Fetch remote repository...         [==                                     ] 7% Fetch remote repository...         [==                                     ] 7% Computing updates...               [===                                    ] 8% Computing updates...               [===                                    ] 10% Computing updates...                                                                                              Warning: Failed to find package 'platforms;android-37'
+[===                                    ] 10% Computing updates...              
