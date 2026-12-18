@@ -3,7 +3,7 @@
 Branch: `feat/ui-3`
 Date: 2026-12-18
 
-## fix(ui): derive accent-soft/strong and the Neon lyrics glow from the global accent token
+## `8b8258b` fix(ui): derive accent-soft/strong and the Neon lyrics glow from the global accent token
 
 - Changing the accent colour only recoloured part of the UI: the bootstrap writes `--accent` inline on `:root`, but `--accent-soft` (`rgba(255, 61, 113, 0.16)`) and `--accent-strong` (`#ff5c86`) were hardcoded to the default accent's channels, so every surface consuming those tokens — active icon buttons, current track/queue row, links, settings-tab icons, the mini-player drag icon, dock/studio toggles and the studio primary button — stayed on the default pink after picking e.g. blue. Both tokens now derive from `var(--accent)` via `color-mix` (16% transparent, and 84% towards white, which reproduces the original strong tint at the default accent), so the single existing token write recolours everything immediately with no restart and no new theme variable.
 - The same baked-in default pink lived in a separate layer: the Cadence-original Neon lyrics theme set its glow to `rgb(255 61 113 / 0.55)` (and a matching pink translated-line tint). Its glow and tint now derive from `var(--accent)` too — identical at the default accent, recoloured with the global accent otherwise — while Midnight keeps its identity blue. Icons needed no changes (Lucide strokes and the one inline SVG already use `currentColor`; their colour comes from the CSS tokens above), and portals/mini-player inherit the `:root` tokens.
