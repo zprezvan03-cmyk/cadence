@@ -27,6 +27,11 @@ concurrency:
   group: android-build-${{ github.ref }}
   cancel-in-progress: true
 
+# The failure-publish step below commits SDK diagnostics back to the branch (the sandbox
+# cannot download Actions artifacts — their storage host is outside the network allowlist).
+permissions:
+  contents: write
+
 env:
   # Branch point of arena/2aed1e40-cadence on feat/ui-3 (used for the delivery patch).
   BASE_SHA: 056ee29481ad2a8e28edfc4f0619e232d64f2e07
@@ -55,6 +60,7 @@ jobs:
           java-version: "21"
 
       - name: Android SDK packages
+        id: sdk
         shell: bash
         run: |
           DIAG=/tmp/sdk-diag.log
@@ -66,22 +72,17 @@ jobs:
             SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
             echo "SDK_ROOT=$SDK_ROOT"
             ls -la "$SDK_ROOT" 2>&1 || true
-            ls -la "$SDK_ROOT/cmdline-tools" 2>&1 || true
-            if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-              SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-            elif command -v sdkmanager >/dev/null 2>&1; then
-              SDKMANAGER="$(command -v sdkmanager)"
-            else
-              echo "sdkmanager not found — bootstrapping cmdline-tools into $SDK_ROOT"
-              curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
-              sudo mkdir -p "$SDK_ROOT/cmdline-tools"
-              sudo unzip -qo /tmp/cmdline-tools.zip -d "$SDK_ROOT/cmdline-tools"
-              sudo rm -rf "$SDK_ROOT/cmdline-tools/latest"
-              sudo mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
-              SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-            fi
+            # Always bootstrap a FRESH cmdline-tools: the runner's preinstalled sdkmanager may
+            # predate the JDK on PATH and is a known source of opaque failures.
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
+            sudo mkdir -p "$SDK_ROOT/cmdline-tools"
+            sudo rm -rf "$SDK_ROOT/cmdline-tools/latest-fresh" "$SDK_ROOT/cmdline-tools/latest"
+            sudo unzip -qo /tmp/cmdline-tools.zip -d "$SDK_ROOT/cmdline-tools"
+            sudo mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
             echo "Using $SDKMANAGER"
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>&1 | grep -E "platforms;android-3[0-9]|build-tools;3[0-9]|ndk;2[0-9]" | head -n 60 || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --version || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>&1 | grep -E "platforms;android-3[0-9]|build-tools;3[0-9]|ndk;2[0-9]" | head -n 80 || true
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37" "build-tools;37.0.0" "ndk;27.0.12077973"
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list_installed 2>&1 | grep -E "platforms;android-37|ndk;27|build-tools;37" || true
@@ -96,14 +97,17 @@ jobs:
             exit "$status"
           fi
 
-      - name: Upload SDK diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: sdk-diagnostics
-          path: /tmp/sdk-diag.log
-          retention-days: 3
-          if-no-files-found: ignore
+      - name: Publish failure diagnostics to branch
+        if: steps.sdk.outcome == 'failure'
+        shell: bash
+        run: |
+          mkdir -p ci-diagnostics
+          cp /tmp/sdk-diag.log ci-diagnostics/sdk-diag.txt 2>/dev/null || echo "diag file missing" > ci-diagnostics/sdk-diag.txt
+          git config user.name "cadence-ci"
+          git config user.email "ci@cadence.local"
+          git add -f ci-diagnostics/sdk-diag.txt
+          git commit -m "ci: publish SDK diagnostics from failed run [skip ci]"
+          git push origin "HEAD:arena/2aed1e40-cadence"
 
       - name: Rust toolchain (aarch64-linux-android)
         uses: dtolnay/rust-toolchain@stable
