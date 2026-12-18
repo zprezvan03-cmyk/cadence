@@ -337,7 +337,7 @@ class CadenceMobilePlugin(private val activity: Activity) : Plugin(activity) {
 
   @Command
   fun mediaStop(invoke: Invoke) {
-    CadenceMediaService.shutdown(activity)
+    CadenceMediaService.shutdownService(activity)
     MediaJsBridge.playing = false
     invoke.resolve(JSObject())
   }

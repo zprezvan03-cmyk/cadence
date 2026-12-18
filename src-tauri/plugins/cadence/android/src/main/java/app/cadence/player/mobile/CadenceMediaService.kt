@@ -10,7 +10,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.AudioAttributes
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -172,16 +171,8 @@ class CadenceMediaService : Service() {
         .build()
     )
 
-    session.setShuffleMode(
-      if (state.shuffle) MediaSession.SHUFFLE_MODE_ALL else MediaSession.SHUFFLE_MODE_NONE
-    )
-    session.setRepeatMode(
-      when (state.repeat) {
-        "one" -> MediaSession.REPEAT_MODE_ONE
-        "all" -> MediaSession.REPEAT_MODE_ALL
-        else -> MediaSession.REPEAT_MODE_NONE
-      }
-    )
+    // Shuffle/repeat are renderer-only state: the platform MediaSession exposes no setters for
+    // them (they live on MediaSessionCompat), and the notification never rendered those toggles.
 
     // Only rebuild the notification when a visible field changes (the session playback state
     // above is refreshed on every position tick instead).
@@ -284,16 +275,11 @@ class CadenceMediaService : Service() {
         NotificationManager.IMPORTANCE_LOW
       ).apply {
         description = "Cadence playback controls"
+        // Silent channel: no sound or vibration (media sessions never ring through it).
         setSound(null, null)
         enableVibration(false)
         setShowBadge(false)
         lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        setAudioAttributes(
-          AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-        )
       }
       notificationManager.createNotificationChannel(channel)
     }
