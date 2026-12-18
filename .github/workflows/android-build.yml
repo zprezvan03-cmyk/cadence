@@ -91,9 +91,19 @@ jobs:
           sleep 1
           set -e
           if [ "$status" -ne 0 ]; then
-            echo "::error title=Android SDK step failed (exit $status)::$(tr -d '\r' < "$DIAG" | tail -c 1700)"
+            ONELINE="$(tr -d '\r' < "$DIAG" | tr '\n' '\t' | tail -c 1500)"
+            echo "::error title=Android SDK step failed (exit $status)::$ONELINE"
             exit "$status"
           fi
+
+      - name: Upload SDK diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-diagnostics
+          path: /tmp/sdk-diag.log
+          retention-days: 3
+          if-no-files-found: ignore
 
       - name: Rust toolchain (aarch64-linux-android)
         uses: dtolnay/rust-toolchain@stable
