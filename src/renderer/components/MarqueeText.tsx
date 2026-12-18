@@ -64,13 +64,19 @@ const MARQUEE_HOST_SELECTOR = [
 ].join(", ");
 
 const updaters = new WeakMap<Element, () => void>();
-const animations = new WeakMap<HTMLElement, {
+interface MarqueeAnimState {
   distance: number;
   speed: number;
   active: boolean;
   animation: Animation | null;
   returning: Animation | null;
-}>();
+  totalMs: number;
+  phaseKey: string | null;
+}
+const animations = new WeakMap<HTMLElement, MarqueeAnimState>();
+// Scroll phase (0..1 of the loop) per auto label text, kept across remounts and resizes so a
+// title never snaps back to its start when its bar unmounts or its container changes width.
+const marqueePhases = new Map<string, number>();
 let sharedObserver: ResizeObserver | null = null;
 
 function getObserver(): ResizeObserver | null {
@@ -98,13 +104,31 @@ function readTransformOffset(inner: HTMLElement): number {
   return 0;
 }
 
-function syncAnimation(inner: HTMLElement, distance: number, speed: number, active: boolean): void {
+function rememberPhase(state: MarqueeAnimState | undefined): void {
+  if (!state?.phaseKey || !state.animation || state.totalMs <= 0) return;
+  const current = state.animation.currentTime;
+  if (current == null) return;
+  const currentMs = Number(current);
+  if (!Number.isFinite(currentMs)) return;
+  const progress = (((currentMs % state.totalMs) + state.totalMs) % state.totalMs) / state.totalMs;
+  marqueePhases.set(state.phaseKey, progress);
+}
+
+function syncAnimation(
+  inner: HTMLElement,
+  distance: number,
+  speed: number,
+  active: boolean,
+  phaseKey: string | null = null,
+): void {
   const state = animations.get(inner) ?? {
     distance: 0,
     speed: 0,
     active: false,
     animation: null,
     returning: null,
+    totalMs: 0,
+    phaseKey: null,
   };
   const wasActive = state.active;
   const reduced = prefersReducedMotion();
@@ -116,6 +140,9 @@ function syncAnimation(inner: HTMLElement, distance: number, speed: number, acti
     state.returning?.cancel();
     state.returning = null;
     if (!state.animation || state.distance !== distance || state.speed !== speed) {
+      // A new distance (resize, remount in another bar) rebuilds the loop, but at the same
+      // phase it had reached — recreating from zero is what made titles snap to their start.
+      rememberPhase(state);
       state.animation?.cancel();
       const travelMs = (distance / speed) * 1000;
       const totalMs = travelMs * 2 + MARQUEE_END_DELAY_MS * 2;
@@ -126,10 +153,19 @@ function syncAnimation(inner: HTMLElement, distance: number, speed: number, acti
         { transform: "translateX(0)", offset: (travelMs * 2 + MARQUEE_END_DELAY_MS) / totalMs },
         { transform: "translateX(0)", offset: 1 },
       ], { duration: totalMs, iterations: Infinity, easing: "linear" });
+      state.totalMs = totalMs;
+      state.phaseKey = phaseKey;
+      const savedPhase = phaseKey ? marqueePhases.get(phaseKey) : undefined;
+      if (savedPhase != null) state.animation.currentTime = savedPhase * totalMs;
+    } else {
+      // Keep the shared phase fresh so a second instance of the same label (the duplicate
+      // track identity in the lyrics footer) mounts at the same scroll position, not at 0.
+      rememberPhase(state);
     }
   } else {
     // Read the current offset before cancelling the loop, then glide back from exactly there.
     const offset = state.animation ? readTransformOffset(inner) : 0;
+    rememberPhase(state);
     state.animation?.cancel();
     state.animation = null;
 
@@ -178,6 +214,10 @@ export function MarqueeText({
   const hoveredHosts = useRef(new Set<Element>());
   const focusedHosts = useRef(new Set<Element>());
   const effectiveSpeed = Math.max(1, speed);
+  // Only auto-scrolling labels carry a phase across mounts; hover labels still start at rest.
+  const phaseKey = auto && typeof children === "string" && children
+    ? `${effectiveSpeed}\0${children}`
+    : null;
 
   // A callback ref keeps the element type generic: each intrinsic tag accepts a callback whose
   // parameter is a supertype of its own element type.
@@ -247,6 +287,7 @@ export function MarqueeText({
     return () => {
       if (!inner) return;
       const state = animations.get(inner);
+      rememberPhase(state);
       state?.animation?.cancel();
       state?.returning?.cancel();
       animations.delete(inner);
@@ -266,18 +307,18 @@ export function MarqueeText({
       const full = inner.scrollWidth;
       if (available <= 0 || full <= 0) {
         delete outer.dataset.marquee;
-        syncAnimation(inner, 0, effectiveSpeed, active);
+        syncAnimation(inner, 0, effectiveSpeed, active, phaseKey);
         return;
       }
       const distance = full - available;
       if (distance > 1) {
         outer.style.setProperty("--marquee-distance", `${distance}px`);
         outer.dataset.marquee = "on";
-        syncAnimation(inner, distance, effectiveSpeed, active);
+        syncAnimation(inner, distance, effectiveSpeed, active, phaseKey);
       } else {
         delete outer.dataset.marquee;
         outer.style.removeProperty("--marquee-distance");
-        syncAnimation(inner, 0, effectiveSpeed, active);
+        syncAnimation(inner, 0, effectiveSpeed, active, phaseKey);
       }
     };
 
@@ -289,6 +330,10 @@ export function MarqueeText({
     observer?.observe(outer);
     observer?.observe(inner);
     return () => {
+      // Layout cleanups run before the replacement tree's layout effects, unlike the passive
+      // unmount cleanup below — saving here is what lets a remounted label read the fresh
+      // phase instead of the one from this instance's last render.
+      rememberPhase(animations.get(inner));
       updaters.delete(outer);
       updaters.delete(inner);
       observer?.unobserve(outer);

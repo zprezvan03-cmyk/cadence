@@ -200,7 +200,7 @@ function harnessAppSettings(lyrics?: Partial<LyricsSettings>): AppSettings {
       replayGainPreventClipping: true,
       equalizer: { enabled: false, preampDb: 0, bandsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], presetId: "flat" },
     },
-    appearance: { accent: "#ff3d71", reduceMotion: false, compactSidebar: false, compactSidebarHoverExpand: true, blurArtwork: true, fontFamily: "inter" },
+    appearance: { uiMode: "new", accent: "#ff3d71", reduceMotion: false, compactSidebar: false, compactSidebarHoverExpand: true, blurArtwork: true, fontFamily: "inter" },
     lyrics: { ...defaultLyricsSettings, ...lyrics },
     mvBackground: { enabled: false, scrimOpacity: 0.45, bindings: {} },
     nowPlayingProfiles: createDefaultNowPlayingProfilesSettings(),

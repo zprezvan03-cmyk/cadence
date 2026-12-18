@@ -52,10 +52,12 @@ function displacement(part: Part, from: Box, to: Box) {
 export class PlayerLayoutMotion extends Component<Props> {
   private cancelFlight?: () => void;
   private exitingBackground?: BackgroundBox;
+  private cardFrom?: DOMRect;
 
   getSnapshotBeforeUpdate({ layout: previous }: Props): Scene | null {
     const { layout, reducedMotion } = this.props;
     this.exitingBackground = undefined;
+    this.cardFrom = undefined;
     if (previous === layout || reducedMotion || !canAnimateLayout()) return null;
     if (![previous, layout].some(value => value === "mini" || value === "fullscreen")) return null;
     const root = document.getElementById("root");
@@ -66,6 +68,10 @@ export class PlayerLayoutMotion extends Component<Props> {
       const node = root.querySelector<HTMLElement>(".lyrics-view.is-fullscreen :is(.kawarp-bg, .np-bg)");
       if (node) this.exitingBackground = { node, rect: node.getBoundingClientRect() };
     }
+    // The New card keeps the sidebar's resize language: remember its box on either side so the
+    // arriving card can grow or shrink between the two geometries instead of popping in final.
+    const card = root.querySelector<HTMLElement>(previous === "fullscreen" ? ".lyrics-view.is-fullscreen .fs-controls" : ".player-bar");
+    if (card) this.cardFrom = card.getBoundingClientRect();
     return measure(root, previous);
   }
 
@@ -86,6 +92,16 @@ export class PlayerLayoutMotion extends Component<Props> {
     }
     const to = measure(root, this.props.layout, true);
     const miniHandoff = previous.layout === "mini" || this.props.layout === "mini";
+    const cardFromRect = this.cardFrom;
+    this.cardFrom = undefined;
+    const cardNode = this.props.layout === "fullscreen"
+      ? root.querySelector<HTMLElement>(".lyrics-view.is-fullscreen .fs-controls")
+      : previous.layout === "fullscreen" ? bar : null;
+    const cardToRect = cardNode?.getBoundingClientRect();
+    // New only: the card resizes between its windowed and fullscreen boxes like the sidebar
+    // widening, carrying whatever lands inside it instead of flying those parts separately.
+    const newMode = document.documentElement.dataset.uiMode === "new";
+    const cardResize = newMode && !miniHandoff && !!cardFromRect && !!cardNode && !!cardToRect;
     const animations: Animation[] = [];
     const sharedHeadingAndCover = from.artwork && to.artwork && from.metadata && to.metadata;
     const duration = MOTION_DURATION_MS.scene;
@@ -93,12 +109,17 @@ export class PlayerLayoutMotion extends Component<Props> {
       const start = from[part];
       const end = to[part];
       if (!start || !end) continue;
+      // A part landing inside the resizing card rides the card's resize. Flying it separately
+      // would double the motion and clip against the card (`.player-bar` is overflow-hidden),
+      // which read as the card's thumbnail tugging the cover above it.
+      if (cardResize && cardNode && cardNode.contains(end.node)) continue;
       const { x, y, width, height } = end.anchor;
       if (Math.abs(start.anchor.x - x) < 1 && Math.abs(start.anchor.y - y) < 1 &&
           Math.abs(start.anchor.width - width) < 1 && Math.abs(start.anchor.height - height) < 1) continue;
-      // The fullscreen title sits below rather than beside its cover. Give the leading part a
-      // small head start so the large artwork doesn't run over the title as they change slots.
-      const delay = sharedHeadingAndCover && (this.props.layout === "fullscreen" && part === "metadata" ||
+      // The fullscreen title sits below rather than beside its cover. Legacy staggers the leading
+      // part by 48ms so the large artwork doesn't run over the title as they change slots; New
+      // moves cover and heading as one block — the playbar card has its own resize already.
+      const delay = !newMode && sharedHeadingAndCover && (this.props.layout === "fullscreen" && part === "metadata" ||
         previous.layout === "fullscreen" && part === "artwork") ? 48 : 0;
       animations.push(end.node.animate([
         { transform: displacement(part, start, end), transformOrigin: "0 0" },
@@ -149,6 +170,23 @@ export class PlayerLayoutMotion extends Component<Props> {
         if (movedToBody) node.remove();
         else Object.assign(node.style, previousStyle);
       };
+    }
+    if (cardResize && cardFromRect && cardNode && cardToRect) {
+      // Same 80px box on both sides now: only the length changes, like the sidebar widening.
+      const px = (value: number) => `${value}px`;
+      const entering = this.props.layout === "fullscreen";
+      const footerRect = entering ? root.querySelector(".lyrics-view.is-fullscreen .lyrics-footer")?.getBoundingClientRect() : undefined;
+      const marginLeftOf = (rect: DOMRect) => px(footerRect ? rect.left - footerRect.left : rect.left);
+      const fromFrame = entering
+        ? { width: px(cardFromRect.width), marginLeft: marginLeftOf(cardFromRect), overflow: "hidden" }
+        : { width: px(cardFromRect.width), left: px(cardFromRect.left), overflow: "hidden" };
+      const toFrame = entering
+        ? { width: px(cardToRect.width), marginLeft: marginLeftOf(cardToRect), overflow: "hidden" }
+        : { width: px(cardToRect.width), left: px(cardToRect.left), overflow: "hidden" };
+      animations.push(cardNode.animate([fromFrame, toFrame], {
+        id: "player-card-handoff", duration: MOTION_DURATION_MS.layout,
+        easing: MOTION_EASING.inOut, fill: "both",
+      }));
     }
     if (!animations.length) {
       restoreBackground?.();

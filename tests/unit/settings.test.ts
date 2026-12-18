@@ -73,6 +73,33 @@ describe("compact sidebar hover expansion setting", () => {
   });
 });
 
+describe("interface mode (uiMode) setting", () => {
+  it("defaults to the new interface", () => {
+    expect(DEFAULT_SETTINGS.appearance.uiMode).toBe("new");
+  });
+
+  it("migrates settings written before the mode existed to the new interface", () => {
+    const file = join(workDir, "legacy-interface.json");
+    writeFileSync(file, JSON.stringify({ appearance: { compactSidebar: true } }), "utf8");
+    const settings = new SettingsStore(file).get();
+    expect(settings.appearance.uiMode).toBe("new");
+    expect(settings.appearance.compactSidebar).toBe(true);
+  });
+
+  it("falls back to the new interface for an unknown mode value", () => {
+    const core = new SettingsCore({ initialJson: JSON.stringify({ appearance: { uiMode: "neon" } }) });
+    expect(core.get().appearance.uiMode).toBe("new");
+  });
+
+  it("persists the legacy choice across a restart", () => {
+    const file = join(workDir, "interface-legacy.json");
+    const first = new SettingsStore(file);
+    first.patch({ appearance: { uiMode: "legacy" } });
+    expect(JSON.parse(readFileSync(file, "utf8")).appearance.uiMode).toBe("legacy");
+    expect(new SettingsStore(file).get().appearance.uiMode).toBe("legacy");
+  });
+});
+
 describe("Now Playing profile settings", () => {
   it("defaults to Balanced with no persisted built-in copies", () => {
     expect(DEFAULT_SETTINGS.nowPlayingProfiles).toEqual(

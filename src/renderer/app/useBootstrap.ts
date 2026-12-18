@@ -574,6 +574,7 @@ export function useBootstrap(): void {
       if (!settings) return;
       const root = document.documentElement;
       root.style.setProperty("--accent", settings.appearance.accent);
+      root.dataset.uiMode = settings.appearance.uiMode === "legacy" ? "legacy" : "new";
       root.dataset.reduceMotion = settings.appearance.reduceMotion ? "true" : "false";
       root.dataset.compactSidebar = settings.appearance.compactSidebar ? "true" : "false";
       root.dataset.compactSidebarHoverExpand = settings.appearance.compactSidebarHoverExpand ? "true" : "false";

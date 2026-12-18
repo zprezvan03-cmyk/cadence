@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { AudioLines, ChevronDown, ChevronUp, Clapperboard, Database, FolderMinus, FolderPlus, Info, Keyboard, Library, Mic2, Palette, RefreshCw, RotateCcw, SlidersHorizontal, Stethoscope, Trash2 } from "lucide-react";
-import type { AppInfo, AppSettings, EqualizerSettings, ReplayGainMode, ShaderSettings } from "../../../shared/types";
+import type { AppInfo, AppSettings, EqualizerSettings, ReplayGainMode, ShaderSettings, UiMode } from "../../../shared/types";
 import { localTrackPathKey, trackSourceKey } from "../../../shared/media";
 import { fontOption, fontStack, normalizeFontId } from "../../../shared/fonts";
 import { useSystemFonts } from "../../state/fontsStore";
@@ -272,6 +272,24 @@ export function SettingsView() {
           <h2>Appearance</h2>
           <div className="settings-subsection" data-testid="settings-general-appearance">
             <h3>General Appearance</h3>
+            <div className="setting-row">
+              <span>
+                <strong>Interface</strong>
+                <em>
+                  New is the redesigned interface; Legacy keeps the previous appearance. Switching
+                  applies immediately and does not interrupt playback, the queue or lyrics.
+                </em>
+              </span>
+              <select
+                value={settings.appearance.uiMode ?? "new"}
+                data-testid="ui-mode-select"
+                aria-label="Interface"
+                onChange={event => void patchSettings({ appearance: { uiMode: event.target.value as UiMode } })}
+              >
+                <option value="new">New</option>
+                <option value="legacy">Legacy</option>
+              </select>
+            </div>
             <div className="setting-row">
               <span>
                 <strong>Accent colour</strong>

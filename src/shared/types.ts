@@ -538,7 +538,17 @@ export interface PlaybackSettings {
   showRemainingTime?: boolean;
 }
 
+/**
+ * Which interface presentation the shell uses. Both modes share the same components, stores and
+ * playback; the mode only selects the visual layer applied on `:root[data-ui-mode]`. Absent in
+ * settings files written before the mode existed, which normalize to `"new"` (the migration-safe
+ * default: those users keep the current interface).
+ */
+export type UiMode = "new" | "legacy";
+
 export interface AppearanceSettings {
+  /** Default `"new"` after normalization; `"legacy"` keeps the previous appearance exactly. */
+  uiMode?: UiMode;
   accent: string;
   reduceMotion: boolean;
   compactSidebar: boolean;

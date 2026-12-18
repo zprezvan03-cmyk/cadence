@@ -308,6 +308,10 @@ a {
 
 .app-shell.is-immersive .app-main:focus { outline: none; }
 
+/* Clicking a view focuses the scrollport in WebView2, which drew the UA's blue auto outline
+   around the whole page. Focusable controls keep their rings; this one is the page itself. */
+.content-scroll:focus { outline: none; }
+
 .content-scroll {
   flex: 1;
   min-height: 0;
@@ -1419,7 +1423,8 @@ input[type="range"].volume:active::-webkit-slider-thumb {
 }
 
 /* Reserve the inspector's width once at wide sizes. The drawer itself animates, not the
-   library grid. In a narrow or lyrics window it overlays the viewport instead. */
+   library grid. In a narrow or lyrics window it overlays the viewport instead. The New
+   interface overrides this reservation below so its queue overlays at every size. */
 @media (min-width: 1240px) {
   .app-shell:not(.is-immersive, [data-route="lyrics"]):has(> .queue-panel) .content-scroll {
     margin-inline-end: var(--queue-width);
@@ -2017,6 +2022,367 @@ kbd {
   padding: 1px 6px;
   font-size: 11px;
   font-family: inherit;
+}
+
+/* ------------------------------------------------------------------ interface mode: New
+   The Legacy interface is the unscoped base styles in this file and views.css, unchanged.
+   New overrides only the visual layer — a deeper canvas with a clearer surface ladder,
+   slightly rounder corners, and the accent reserved for the current item — so geometry,
+   layout and every shared component stay identical between modes and switching is instant.
+   `--accent` is user-chosen, so every accent surface below follows it via the derived tokens.
+   Glass is dosed by surface lifetime: title bar and player bar get a translucent tint and a
+   static light catch with no backdrop blur, because they sit over the uniform canvas. The
+   main sidebar deliberately matches the queue panel's blur treatment (below), and transient
+   overlays get their own smaller blurs. */
+:root[data-ui-mode="new"] {
+  --bg: #17181b;
+  --bg-elevated: #202127;
+  --surface: #27282e;
+  --surface-2: #313239;
+  --surface-3: #3f4049;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --text-dim: #bdbbc2;
+  --text-faint: #9d9ba3;
+  --chrome-surface: color-mix(in srgb, var(--bg-elevated) 84%, transparent);
+  --radius: 12px;
+  --radius-sm: 8px;
+  --cover-radius: 10px;
+}
+
+[data-ui-mode="new"] ::selection {
+  background: var(--accent-soft);
+}
+
+/* The transport is a permanent floating overlay in New mode: the shell grid no longer
+   reserves a row for it and the content scrolls underneath, with clearance on the views
+   themselves so the last rows can clear it. The bar carries the queue panel's glass (see @supports below),
+   so content passing beneath it frosts instead of being cut off by a solid strip. It starts
+   after the sidebar rather than covering the rail's footer. */
+[data-ui-mode="new"] .app-shell:not(.is-immersive) {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+[data-ui-mode="new"] .app-shell.has-title-bar:not(.is-immersive) {
+  grid-template-rows: var(--titlebar-height) minmax(0, 1fr);
+}
+
+[data-ui-mode="new"] .player-bar {
+  position: fixed;
+  /* Starts after the sidebar instead of covering its footer; the left offset follows the
+     sidebar width so compact toggles and hover peeks move the bar with the rail. */
+  left: calc(var(--sidebar-width) + 12px);
+  right: 12px;
+  bottom: 12px;
+  z-index: 35;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  transition: left var(--dur-4) var(--ease-in-out);
+}
+
+[data-ui-mode="new"] .app-shell:has(.sidebar.is-compact-peek) .player-bar,
+[data-ui-mode="new"] .app-shell:has(.sidebar .global-search:focus-within) .player-bar,
+[data-ui-mode="new"][data-compact-sidebar-hover-expand="true"] .app-shell:has(.sidebar:hover) .player-bar,
+[data-ui-mode="new"][data-compact-sidebar-hover-expand="true"] .app-shell:has(.sidebar :focus-visible) .player-bar {
+  left: calc(var(--sidebar-expanded-width) + 12px);
+}
+
+/* Clearance lives on the views themselves, never on .content-scroll: padding on the scroll
+   container would shrink its content box and with it every cqh-based height inside Now
+   Playing (the fullscreen view would end a bar-height above the window's bottom edge). */
+[data-ui-mode="new"] .view {
+  padding-bottom: calc(clamp(36px, 3.6cqi, 72px) + var(--player-height) + 24px);
+}
+
+[data-ui-mode="new"] .lyrics-view:not(.is-fullscreen) {
+  height: calc(100cqh - var(--player-height) - 24px);
+}
+
+/* The queue drawer floats with the same inset and radius as the transport bar instead of
+   sitting flush against the window edges; the immersive drawer keeps its anchored form. */
+[data-ui-mode="new"] .app-shell:not(.is-immersive) .queue-panel {
+  top: calc(var(--window-chrome-top) + 12px);
+  right: 12px;
+  bottom: calc(var(--player-height) + 24px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+/* The fullscreen transport is the homescreen bar floating over the shader: same 80px height,
+   padding, inset, radius and shadow, so entry/exit only lengthens or shortens it. Its glass
+   is in the @supports block below; the bottom margin belongs to the measured footer height,
+   so dock and scroll padding follow. */
+[data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls {
+  width: calc(100% - 24px);
+  height: var(--player-height);
+  margin: 0 auto 12px;
+  padding: 0 clamp(18px, 1.8vw, 32px);
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+[data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-player-track > .playback-cover {
+  width: 56px;
+  height: 56px;
+}
+
+[data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls :is(.icon-button, .fs-bar-disc) {
+  width: 34px;
+  height: 34px;
+}
+
+[data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls :is(.fs-bar-play, .play-button) {
+  width: 38px;
+  height: 38px;
+  box-shadow: none;
+}
+
+/* The contents are the homescreen bar's own: shared transport/seek/volume controls with its
+   icon colours, white play button, accent seek fill and 11px times, not the fullscreen
+   bar's plain discs, white seek and larger time labels. */
+[data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls .icon-button {
+  color: var(--text-dim);
+}
+
+[data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls .icon-button:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+[data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls .player-tools .icon-button {
+  width: 32px;
+  height: 32px;
+}
+
+[data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls .time {
+  width: 34px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+[data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls input[type="range"].seek {
+  --range-fill: var(--accent);
+}
+
+[data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls input[type="range"].volume {
+  --range-fill: var(--text-dim);
+  width: 100%;
+}
+
+[data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls .icon-button.heart.active {
+  color: var(--accent);
+}
+
+/* New-mode queue overlays the content instead of reserving layout width for it (the base
+   rule above is the Legacy presentation), so opening the drawer never reflows the page. */
+[data-ui-mode="new"] .app-shell:not(.is-immersive, [data-route="lyrics"]):has(> .queue-panel) .content-scroll {
+  margin-inline-end: 0;
+}
+
+[data-ui-mode="new"] .app-shell:not(.is-immersive, [data-route="lyrics"]) .queue-panel {
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.24);
+}
+
+[data-ui-mode="new"] .nav-pill {
+  background: var(--accent-soft);
+}
+
+[data-ui-mode="new"] .artwork {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+[data-ui-mode="new"] .track-row.active {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+[data-ui-mode="new"] :is(.queue-list, .queue-row-exits) li.current {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+[data-ui-mode="new"] .setting-row:hover {
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+
+[data-ui-mode="new"] .ghost-button:hover {
+  border-color: var(--border-strong);
+}
+
+[data-ui-mode="new"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+/* Permanent chrome: a static light catch along the top edge. The sidebar's translucent tint
+   and blur live in the @supports block below, matching the queue panel exactly. */
+[data-ui-mode="new"] .sidebar {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.05), transparent 45%);
+}
+
+[data-ui-mode="new"] :is(.window-title-bar, .player-bar) {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.045), transparent 55%);
+}
+
+[data-ui-mode="new"] .mini-player {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.05), transparent 45%);
+}
+
+/* True backdrop blur: the main sidebar shares the queue panel's treatment below; the other
+   surfaces are transient overlays. Now Playing's floating surfaces (dock, its popovers, the
+   fullscreen tools pills and the immersive queue) take the queue parameters too, so every
+   menu over the live background reads as the same glass. Without support the solid base
+   backgrounds stand. */
+@supports (backdrop-filter: blur(1px)) {
+  [data-ui-mode="new"] .sidebar {
+    background-color: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    backdrop-filter: blur(18px) saturate(1.25);
+  }
+
+  [data-ui-mode="new"] .player-bar {
+    background-color: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    backdrop-filter: blur(18px) saturate(1.25);
+  }
+  [data-ui-mode="new"] .context-menu {
+    background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+    -webkit-backdrop-filter: blur(16px) saturate(1.3);
+    backdrop-filter: blur(16px) saturate(1.3);
+  }
+
+  [data-ui-mode="new"] .modal {
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(1.2);
+    backdrop-filter: blur(18px) saturate(1.2);
+  }
+
+  [data-ui-mode="new"] .toast {
+    background: color-mix(in srgb, var(--surface-3) 82%, transparent);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
+    backdrop-filter: blur(14px) saturate(1.2);
+  }
+
+  [data-ui-mode="new"] .queue-panel {
+    background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    backdrop-filter: blur(18px) saturate(1.25);
+  }
+
+  [data-ui-mode="new"] :is(.fs-mode-tabs, .fs-page-actions .fs-exit, .lyrics-tools, .lyrics-dock, .dock-popover) {
+    background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    backdrop-filter: blur(18px) saturate(1.25);
+  }
+
+  [data-ui-mode="new"] .lyrics-tools:hover {
+    background: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
+  }
+
+  [data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-dock .lyrics-dock {
+    background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    backdrop-filter: blur(18px) saturate(1.25);
+  }
+
+  /* The fullscreen bottom bar, mode tabs and collapse button take the queue glass too,
+     overriding the bar's solid strip and the pills' lighter tint in lyrics.css. */
+  [data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls {
+    background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    backdrop-filter: blur(18px) saturate(1.25);
+  }
+
+  [data-ui-mode="new"] .fs-mode-tabs {
+    background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    backdrop-filter: blur(18px) saturate(1.25);
+  }
+
+  [data-ui-mode="new"] .fs-page-actions .fs-exit {
+    background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    backdrop-filter: blur(18px) saturate(1.25);
+  }
+
+  /* A dock popover is a child of the .lyrics-dock / .lyrics-tools pill, whose own
+     backdrop-filter makes it a Backdrop Root: Chromium clips the child's blur sample to the
+     pill's box, so the popover — which extends outside it — never actually blurs (verified
+     by screenshot: lyric text stayed sharp through the panel). While a popover is open,
+     drop the pill's backdrop blur (its translucent tint remains) so the popover samples the
+     real backdrop; the pill regains its blur when the popover closes. */
+  [data-ui-mode="new"] .lyrics-view:has(.dock-popover) :is(.lyrics-dock, .lyrics-tools) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  [data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-dock:has(.dock-popover) .lyrics-dock {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-ui-mode="new"] {
+    --chrome-surface: var(--bg-elevated);
+  }
+
+  [data-ui-mode="new"] .sidebar {
+    background: var(--bg-elevated);
+    background-image: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  [data-ui-mode="new"] :is(.window-title-bar, .player-bar, .mini-player) {
+    background-image: none;
+  }
+
+  [data-ui-mode="new"] :is(.context-menu, .modal, .toast) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  [data-ui-mode="new"] .player-bar {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background-color: var(--bg-elevated);
+  }
+
+  [data-ui-mode="new"] .queue-panel {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--bg-elevated);
+  }
+
+  [data-ui-mode="new"] :is(.fs-mode-tabs, .lyrics-tools, .lyrics-dock, .dock-popover) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--bg-elevated);
+  }
+
+  [data-ui-mode="new"] .fs-page-actions .fs-exit {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--bg-elevated);
+  }
+
+  [data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-dock .lyrics-dock {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--bg-elevated);
+  }
+
+  [data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: #1b1b1d;
+  }
+
+  [data-ui-mode="new"] .context-menu { background: var(--surface-2); }
+  [data-ui-mode="new"] .modal { background: var(--surface); }
+  [data-ui-mode="new"] .toast { background: var(--surface-3); }
 }
 
 /* Reduced motion: animations and the larger transition layers collapse, but the 120ms

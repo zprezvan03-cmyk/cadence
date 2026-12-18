@@ -834,12 +834,12 @@ const queueGeometry = () => page.evaluate(() => {
   return {
     sideBySide: Math.abs(drawer.left - content.right) < 1,
     overlays: drawer.left < content.right && Math.abs(content.right - innerWidth) < 1,
-    fits: Math.abs(drawer.top - content.top) < 1 && Math.abs(drawer.bottom - player.top) < 1,
-    playerSpans: player.left === 0 && Math.abs(player.right - innerWidth) < 1,
+    fits: Math.abs(drawer.top - (content.top + 12)) < 1 && Math.abs(drawer.bottom - (player.top - 12)) < 1 && Math.abs(drawer.right - (innerWidth - 12)) < 1,
+    playerSpans: Math.abs(player.left - (document.querySelector(".sidebar")!.getBoundingClientRect().width + 12)) < 1 && Math.abs(player.right - (innerWidth - 12)) < 1 && Math.abs(player.bottom - innerHeight) <= 13,
   };
 });
 const dockedQueue = await queueGeometry();
-check("wide-queue-reserves-content-not-player", dockedQueue.sideBySide && dockedQueue.fits && dockedQueue.playerSpans, JSON.stringify(dockedQueue));
+check("wide-queue-overlays-content-not-player", dockedQueue.overlays && dockedQueue.fits && dockedQueue.playerSpans, JSON.stringify(dockedQueue));
 await auditQueueRows(page, check, shot);
 await page.keyboard.press("q");
 const queueExit = await waitForExit('[data-testid="queue-panel"]');
@@ -970,7 +970,21 @@ const fsState = await page.evaluate(() => {
 });
 check("fullscreen-enters-with-shared-artwork", fsHeld.names.includes("player-artwork-handoff"), JSON.stringify(fsHeld));
 check("fullscreen-background-slides-in", fsHeld.names.includes("player-background-handoff"), JSON.stringify(fsHeld));
+check("fullscreen-card-resizes", fsHeld.names.includes("player-card-handoff"), JSON.stringify(fsHeld));
 check("fullscreen-covers-window", fsState.rect?.width === 1440 && fsState.rect?.height === 900, JSON.stringify(fsState.rect));
+const fsBarFloats = await page.evaluate(() => {
+  const bar = document.querySelector(".lyrics-view.is-fullscreen .fs-controls");
+  if (!bar) return null;
+  const r = bar.getBoundingClientRect();
+  return {
+    left: Math.round(r.left),
+    right: Math.round(innerWidth - r.right),
+    bottom: Math.round(innerHeight - r.bottom),
+    height: Math.round(r.height),
+    radius: getComputedStyle(bar).borderRadius,
+  };
+});
+check("fullscreen-controls-float", fsBarFloats?.left === 12 && fsBarFloats?.right === 12 && fsBarFloats?.bottom === 12 && fsBarFloats?.height === 80 && fsBarFloats?.radius === "16px", JSON.stringify(fsBarFloats));
 check("fullscreen-mid-frame-differs", fsHeld.count > 0 && frameDelta("05-fullscreen-mid", "05-fullscreen-settled") > 0.001, `${fsHeld.count} held, ${(frameDelta("05-fullscreen-mid", "05-fullscreen-settled") * 100).toFixed(2)}% changed`);
 
 // Controls: visible while the pointer moves, concealed after it leaves, animated both ways.
@@ -1094,11 +1108,13 @@ const exitState = await page.evaluate(() => ({
   fullscreen: Boolean(document.querySelector(".lyrics-view.is-fullscreen")),
   artReturns: document.getAnimations().some(animation => animation.id === "player-artwork-handoff"),
   bgReturns: document.getAnimations().some(animation => animation.id === "player-background-handoff"),
+  cardReturns: document.getAnimations().some(animation => animation.id === "player-card-handoff"),
   sidebar: Boolean(document.querySelector(".sidebar")),
 }));
 check("fullscreen-exits", !exitState.fullscreen && exitState.sidebar, JSON.stringify(exitState));
-check("fullscreen-artwork-returns", exitState.artReturns, JSON.stringify(exitState));
+check("fullscreen-artwork-not-pulled", !exitState.artReturns, JSON.stringify(exitState));
 check("fullscreen-background-returns", exitState.bgReturns, JSON.stringify(exitState));
+check("fullscreen-card-resizes-back", exitState.cardReturns, JSON.stringify(exitState));
 await wait(400);
 await shot("05-fullscreen-exit-settled");
 await auditMiniHandoff(page, check, shot);
@@ -1182,12 +1198,13 @@ const geometry = await page.evaluate(() => {
   const content = document.querySelector(".content-scroll")!.getBoundingClientRect();
   const view = getComputedStyle(document.querySelector(".view")!);
   return { playerHeight: Math.round(player.height), contentHeight: Math.round(content.height), contentTop: Math.round(content.top),
-    playerFullWidth: player.x === 0 && player.width === innerWidth, contentAbovePlayer: Math.abs(player.y - content.bottom) <= 1,
+    playerFloating: Math.abs(player.x - (document.querySelector(".sidebar")!.getBoundingClientRect().width + 12)) < 1 && Math.abs(player.right - (innerWidth - 12)) < 1 && Math.abs(player.bottom - innerHeight) <= 13,
+    contentFullHeight: Math.abs(content.height - innerHeight) < 1,
     sidebarWidth: document.querySelector(".sidebar")!.getBoundingClientRect().width,
     noTopBar: !document.querySelector(".top-bar"), viewInsets: [view.paddingLeft, view.paddingRight] };
 });
-check("layout-stable", geometry.playerHeight === 80 && geometry.contentTop === 0 && geometry.contentHeight === 820 && geometry.sidebarWidth === 256 &&
-  geometry.playerFullWidth && geometry.contentAbovePlayer && geometry.noTopBar && geometry.viewInsets.every(value => value === "10px"), JSON.stringify(geometry));
+check("layout-stable", geometry.playerHeight === 80 && geometry.contentTop === 0 && geometry.contentFullHeight && geometry.sidebarWidth === 256 &&
+  geometry.playerFloating && geometry.noTopBar && geometry.viewInsets.every(value => value === "10px"), JSON.stringify(geometry));
 
 // Keep the layout mounted as the disclosure moves. Hidden destinations must immediately stop
 // receiving focus, and a collapsed subtree must not change the current page.

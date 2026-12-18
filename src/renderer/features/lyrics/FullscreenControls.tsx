@@ -20,8 +20,9 @@ import { MarqueeText } from "../../components/MarqueeText";
 import { SourceBadge } from "../../components/SourceBadge";
 import { useLibrary } from "../../state/libraryStore";
 import { usePlayer } from "../../state/playerStore";
+import { useSettings } from "../../state/settingsStore";
 import { useUi } from "../../state/uiStore";
-import { SeekRow } from "../player/PlaybackControls";
+import { SeekRow, TransportButtons, VolumeControl } from "../player/PlaybackControls";
 import { PlaybackArtwork, PlaybackText } from "../player/PlaybackVisuals";
 import { ProgressBar } from "../player/ProgressBar";
 import type { Cover } from "../player/usePlaybackPresentation";
@@ -376,8 +377,23 @@ export function FullscreenControls({
   const queueOpen = useUi(state => state.queueOpen);
   const toggleQueue = useUi(state => state.toggleQueue);
   const setMiniPlayer = useUi(state => state.setMiniPlayer);
+  const setFavorite = useLibrary(state => state.setFavorite);
+  // New mode runs the homescreen bar's own shared controls here; Legacy keeps this bar's
+  // discs, expanding volume and animated favourite exactly as they were.
+  const newMode = useSettings(state => state.settings?.appearance.uiMode) !== "legacy";
 
-  const favourite = track ? <FavouriteControl track={track} /> : null;
+  const favourite = track ? (newMode ? (
+    <button
+      type="button"
+      className={`icon-button heart ${track.favorite ? "active" : ""}`}
+      aria-label={track.favorite ? "Remove from favourites" : "Add to favourites"}
+      title={track.favorite ? "Remove from favourites" : "Add to favourites"}
+      aria-pressed={track.favorite}
+      onClick={() => void setFavorite(track.id, !track.favorite)}
+    >
+      <Heart size={17} fill={track.favorite ? "currentColor" : "none"} />
+    </button>
+  ) : <FavouriteControl track={track} />) : null;
 
   const queue = (
     <button
@@ -432,12 +448,12 @@ export function FullscreenControls({
         </div>
 
         <div className="player-center fs-player-center">
-          <FullscreenBarTransport />
+          {newMode ? <TransportButtons /> : <FullscreenBarTransport />}
           <SeekRow />
         </div>
 
         <div className="player-right fs-player-right">
-          <BarVolume />
+          {newMode ? <VolumeControl /> : <BarVolume />}
           <div className="player-tools" role="group" aria-label="Player views">
             {queue}
             {mini}

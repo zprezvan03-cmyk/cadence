@@ -42,6 +42,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     showRemainingTime: false,
   },
   appearance: {
+    uiMode: "new",
     accent: "#ff3d71",
     reduceMotion: false,
     compactSidebar: false,
@@ -191,6 +192,9 @@ function normalizeSettings(settings: AppSettings, rawProfiles: unknown = setting
     ? { ...settings.appearance }
     : { ...DEFAULT_SETTINGS.appearance };
   appearance.fontFamily = normalizeFontId(appearance.fontFamily);
+  // Anything other than the explicit legacy opt-in is the new interface, so settings files
+  // written before the mode existed (or with a corrupt value) keep today's appearance.
+  appearance.uiMode = appearance.uiMode === "legacy" ? "legacy" : "new";
   settings.appearance = appearance as AppSettings["appearance"];
 
   const normalizeAi = (candidate: unknown, fallback: AppSettings["lyrics"]["aiTranslation"]): AppSettings["lyrics"]["aiTranslation"] => {
