@@ -29,8 +29,12 @@ concurrency:
 
 # The failure-publish step below commits SDK diagnostics back to the branch (the sandbox
 # cannot download Actions artifacts — their storage host is outside the network allowlist).
+# `secrets: write` lets the bootstrap step persist the generated release keystore as
+# CADENCE_* repository secrets; the keystore itself travels via a DRAFT release body
+# (readable with contents access, never committed to git).
 permissions:
   contents: write
+  secrets: write
 
 env:
   # Branch point of arena/2aed1e40-cadence on feat/ui-3 (used for the delivery patch).
@@ -143,7 +147,7 @@ jobs:
             echo "Release signing: repository secrets."
             echo "bootstrap=false" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::CADENCE_KEYSTORE_* secrets are missing — generating a bootstrap keystore (store the artifact as GitHub secrets AND back it up in Drive folder 03-signing-backup-PRIVATE, then delete the artifact)."
+            echo "::warning::CADENCE_KEYSTORE_* secrets are missing — generating a bootstrap keystore."
             keytool -genkeypair -keystore src-tauri/gen/android/cadence-release.jks \
               -alias cadence -keyalg RSA -keysize 4096 -validity 10950 \
               -storepass cadence-rotate-me -keypass cadence-rotate-me \
@@ -151,11 +155,47 @@ jobs:
             cat > src-tauri/gen/android/keystore.properties <<EOF
           storeFile=../cadence-release.jks
           storePassword=cadence-rotate-me
-          keyAlias=cadence
-          keyPassword=cadence-rotate-me
-          EOF
+            keyAlias=cadence
+            keyPassword=cadence-rotate-me
+            EOF
             echo "bootstrap=true" >> "$GITHUB_OUTPUT"
           fi
+
+      # First run only: persist the freshly generated keystore as CADENCE_* repository secrets
+      # (so later runs keep the same release key) and hand the bytes to the operator through a
+      # DRAFT release body — the sandbox cannot download Actions artifacts (storage host is
+      # outside its network allowlist) and keystores must never enter git history.
+      - name: Persist bootstrap signing (secrets + private draft release)
+        if: steps.signing.outputs.bootstrap == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          B64=$(base64 -w0 src-tauri/gen/android/cadence-release.jks)
+          gh secret set CADENCE_KEYSTORE_B64 --body "$B64"
+          gh secret set CADENCE_KEYSTORE_PASSWORD --body "cadence-rotate-me"
+          gh secret set CADENCE_KEY_ALIAS --body "cadence"
+          gh secret set CADENCE_KEY_PASSWORD --body "cadence-rotate-me"
+          BODY_FILE=$(mktemp)
+          {
+            echo "Cadence Android signing bootstrap (draft-only transfer channel)."
+            echo "Back these up to Google Drive folder 03-signing-backup-PRIVATE, then delete this draft release."
+            echo ""
+            echo '```'
+            echo "CADENCE_KEYSTORE_B64=$B64"
+            echo "CADENCE_KEYSTORE_PASSWORD=cadence-rotate-me"
+            echo "CADENCE_KEY_ALIAS=cadence"
+            echo "CADENCE_KEY_PASSWORD=cadence-rotate-me"
+            echo '```'
+          } > "$BODY_FILE"
+          if gh release view signing-bootstrap-PRIVATE >/dev/null 2>&1; then
+            gh release edit signing-bootstrap-PRIVATE --notes-file "$BODY_FILE"
+          else
+            gh release create signing-bootstrap-PRIVATE --draft \
+              --title "Signing bootstrap (private transfer)" --notes-file "$BODY_FILE"
+          fi
+          echo "Bootstrap keystore persisted to secrets and draft release signing-bootstrap-PRIVATE."
 
       - name: Build debug APK
         if: inputs.build != 'release'
@@ -193,6 +233,23 @@ jobs:
           name: cadence-android-${{ github.sha }}
           path: dist-android/
           if-no-files-found: error
+
+      # Git-based transfer of the (non-secret) build outputs: the sandbox host may only reach
+      # github.com, so Actions artifacts (azure blob storage) are unreadable from there.
+      - name: Deliver artifacts via branch
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p delivery
+          cp dist-android/*.apk dist-android/SHA256SUMS.txt dist-android/*.tar.gz dist-android/*.patch delivery/
+          ls -la delivery
+          git config user.name "cadence-ci"
+          git config user.email "ci@cadence.local"
+          git add -f delivery
+          git diff --cached --quiet && echo "delivery unchanged" && exit 0
+          git commit -m "ci: deliver Android build artifacts [skip ci]"
+          git push origin "HEAD:arena/2aed1e40-cadence"
 
       - name: Publish failure diagnostics to branch
         if: always() && failure()

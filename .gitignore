@@ -14,3 +14,7 @@ test-results/
 # Local stub toolchain used only to bootstrap `tauri android init` in a network-restricted
 # sandbox (never a real toolchain — see DECISIONS_LOG.md D-005).
 .tools/
+
+# Signing material must never enter git (PKCS12 + legacy JKS).
+*.p12
+*.pfx
