@@ -1286,6 +1286,18 @@ pub fn cmd_shell_open_external(url: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn cmd_window_action(action: String, window: WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = &window;
+        // Android activities expose no window controls; the mobile UI never renders them,
+        // so known actions are accepted as no-ops (keyboard shortcuts may still fire).
+        return match action.as_str() {
+            "minimize" | "maximize" | "restore" | "close" | "fullscreen" | "exitFullscreen"
+            | "toggleFullScreen" => Ok(()),
+            _ => Err("Unknown window action".to_string()),
+        };
+    }
+    #[cfg(not(target_os = "android"))]
     match action.as_str() {
         "minimize" => window.minimize().map_err(|e| e.to_string()),
         "maximize" => {
@@ -1323,47 +1335,58 @@ static MINI_PLAYER: Mutex<MiniPlayerState> = Mutex::new(MiniPlayerState {
 /// restores the exact size the user had before.
 #[tauri::command]
 pub fn cmd_set_mini_player(enabled: bool, window: WebviewWindow) -> Result<(), String> {
-    let mut state = MINI_PLAYER
-        .lock()
-        .map_err(|_| "Mini-player state unavailable".to_string())?;
-    if enabled {
-        if !state.enabled {
-            if window.is_fullscreen().unwrap_or(false) {
-                window.set_fullscreen(false).map_err(|e| e.to_string())?;
-            }
-            if window.is_maximized().unwrap_or(false) {
-                window.unmaximize().map_err(|e| e.to_string())?;
-            }
-            let scale = window.scale_factor().unwrap_or(1.0).max(0.1);
-            if let Ok(size) = window.inner_size() {
-                state.previous_size = Some((size.width as f64 / scale, size.height as f64 / scale));
-            }
-        }
-        window
-            .set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(360.0, 132.0))))
-            .map_err(|e| e.to_string())?;
-        window
-            .set_size(tauri::Size::Logical(tauri::LogicalSize::new(460.0, 160.0)))
-            .map_err(|e| e.to_string())?;
-        window.set_resizable(false).map_err(|e| e.to_string())?;
-        window.set_always_on_top(true).map_err(|e| e.to_string())?;
-        state.enabled = true;
-    } else {
-        let (width, height) = state.previous_size.unwrap_or((1440.0, 920.0));
-        window.set_always_on_top(false).map_err(|e| e.to_string())?;
-        window.set_resizable(true).map_err(|e| e.to_string())?;
-        window
-            .set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(1040.0, 680.0))))
-            .map_err(|e| e.to_string())?;
-        window
-            .set_size(tauri::Size::Logical(tauri::LogicalSize::new(
-                width.max(1040.0),
-                height.max(680.0),
-            )))
-            .map_err(|e| e.to_string())?;
-        state.enabled = false;
+    #[cfg(target_os = "android")]
+    {
+        let _ = (enabled, &window);
+        // The mini-player resizes an OS desktop window; on Android the in-app
+        // mini player is pure renderer UI, so there is nothing to configure.
+        return Ok(());
     }
-    Ok(())
+    #[cfg(not(target_os = "android"))]
+    {
+        let mut state = MINI_PLAYER
+            .lock()
+            .map_err(|_| "Mini-player state unavailable".to_string())?;
+        if enabled {
+            if !state.enabled {
+                if window.is_fullscreen().unwrap_or(false) {
+                    window.set_fullscreen(false).map_err(|e| e.to_string())?;
+                }
+                if window.is_maximized().unwrap_or(false) {
+                    window.unmaximize().map_err(|e| e.to_string())?;
+                }
+                let scale = window.scale_factor().unwrap_or(1.0).max(0.1);
+                if let Ok(size) = window.inner_size() {
+                    state.previous_size =
+                        Some((size.width as f64 / scale, size.height as f64 / scale));
+                }
+            }
+            window
+                .set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(360.0, 132.0))))
+                .map_err(|e| e.to_string())?;
+            window
+                .set_size(tauri::Size::Logical(tauri::LogicalSize::new(460.0, 160.0)))
+                .map_err(|e| e.to_string())?;
+            window.set_resizable(false).map_err(|e| e.to_string())?;
+            window.set_always_on_top(true).map_err(|e| e.to_string())?;
+            state.enabled = true;
+        } else {
+            let (width, height) = state.previous_size.unwrap_or((1440.0, 920.0));
+            window.set_always_on_top(false).map_err(|e| e.to_string())?;
+            window.set_resizable(true).map_err(|e| e.to_string())?;
+            window
+                .set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(1040.0, 680.0))))
+                .map_err(|e| e.to_string())?;
+            window
+                .set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                    width.max(1040.0),
+                    height.max(680.0),
+                )))
+                .map_err(|e| e.to_string())?;
+            state.enabled = false;
+        }
+        Ok(())
+    }
 }
 
 #[tauri::command]
