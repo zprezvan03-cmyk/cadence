@@ -62,7 +62,7 @@ jobs:
           {
             echo "### Android SDK step diagnostics"
             echo '```bash'
-            set -x
+            set -ex
             SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
             echo "SDK_ROOT=$SDK_ROOT"
             ls -la "$SDK_ROOT" 2>&1 || true
@@ -87,7 +87,7 @@ jobs:
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list_installed 2>&1 | grep -E "platforms;android-37|ndk;27|build-tools;37" || true
             echo '```'
           } > >(tee "$DIAG" | tee -a "$GITHUB_STEP_SUMMARY") 2>&1
-          status=${PIPESTATUS[0]:-$?}
+          status=$?
           sleep 1
           set -e
           if [ "$status" -ne 0 ]; then
