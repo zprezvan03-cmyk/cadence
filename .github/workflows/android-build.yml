@@ -54,13 +54,27 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Android SDK packages (runner-preinstalled SDK)
+      - name: Android SDK packages
         run: |
-          echo "ANDROID_HOME=${ANDROID_HOME:-unset} ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
-          command -v sdkmanager
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;27.0.12077973"
-          sdkmanager --list_installed | grep -E "platforms;android-37|ndk;27|build-tools;37" || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "SDK_ROOT=$SDK_ROOT"
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          elif command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          else
+            echo "sdkmanager not found — bootstrapping cmdline-tools into $SDK_ROOT"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
+            sudo mkdir -p "$SDK_ROOT/cmdline-tools"
+            sudo unzip -qo /tmp/cmdline-tools.zip -d "$SDK_ROOT/cmdline-tools"
+            sudo rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            sudo mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platforms;android-37" "build-tools;37.0.0" "ndk;27.0.12077973"
+          "$SDKMANAGER" --list_installed | grep -E "platforms;android-37|ndk;27|build-tools;37" || true
 
       - name: Rust toolchain (aarch64-linux-android)
         uses: dtolnay/rust-toolchain@stable
