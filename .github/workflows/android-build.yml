@@ -98,7 +98,7 @@ jobs:
           fi
 
       - name: Publish failure diagnostics to branch
-        if: steps.sdk.outcome == 'failure'
+        if: always() && steps.sdk.outcome == 'failure'
         shell: bash
         run: |
           mkdir -p ci-diagnostics
