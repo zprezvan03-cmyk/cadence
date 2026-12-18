@@ -57,7 +57,8 @@ jobs:
       - name: Android SDK packages
         shell: bash
         run: |
-          set -o pipefail
+          DIAG=/tmp/sdk-diag.log
+          set +e
           {
             echo "### Android SDK step diagnostics"
             echo '```bash'
@@ -85,7 +86,14 @@ jobs:
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37" "build-tools;37.0.0" "ndk;27.0.12077973"
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list_installed 2>&1 | grep -E "platforms;android-37|ndk;27|build-tools;37" || true
             echo '```'
-          } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          } > >(tee "$DIAG" | tee -a "$GITHUB_STEP_SUMMARY") 2>&1
+          status=${PIPESTATUS[0]:-$?}
+          sleep 1
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=Android SDK step failed (exit $status)::$(tr -d '\r' < "$DIAG" | tail -c 1700)"
+            exit "$status"
+          fi
 
       - name: Rust toolchain (aarch64-linux-android)
         uses: dtolnay/rust-toolchain@stable
