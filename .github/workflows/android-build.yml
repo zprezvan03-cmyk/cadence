@@ -54,12 +54,13 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Android SDK, platform 37, NDK 27
-        uses: android-actions/setup-android@v3
-      - name: Install SDK packages
+      - name: Android SDK packages (runner-preinstalled SDK)
         run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset} ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+          command -v sdkmanager
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;27.0.12077973"
+          sdkmanager --list_installed | grep -E "platforms;android-37|ndk;27|build-tools;37" || true
 
       - name: Rust toolchain (aarch64-linux-android)
         uses: dtolnay/rust-toolchain@stable
