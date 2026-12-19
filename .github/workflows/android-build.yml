@@ -123,6 +123,17 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
+      # Warm Gradle caches across runs: dependency re-resolution from Maven Central
+      # intermittently hits HTTP 429 (seen2026-12-19) and caching avoids most of it.
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('src-tauri/gen/android/**/*.gradle.kts', 'src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
       - name: Install frontend dependencies
         run: npm ci
 
