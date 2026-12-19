@@ -116,6 +116,22 @@ Sumber: run CI `50432465542` / sha `cdd0071` (delivery/ di branch, checksum terv
   `credentials.txt` — TIDAK pernah ke Git; escrow-nya juga di draft release
   `signing-bootstrap-PRIVATE` agar CI memakai key yang sama antar-run
 
+**Build UI/UX (misi sentuh, run `50514216890` / sha `1ea32cb`) — penamaan BARU, tak menimpa
+artefak lama:**
+
+- `01-debug/` — `cadence-android-ui-debug-20261218.apk.part00` (99.614.720 B) +
+  `.part01` (90.231.983 B) → `cat` keduanya = 189.846.703 B, sha256
+  `36a3e943eec804861a1cf7c0bcfc6859653bf783d2f2788da14f17b7623e15c6` (terverifikasi lokal
+  setelah perakitan) + `SHA256SUMS-ui-20261218.txt`
+- `02-release/` — `cadence-android-ui-release-20261218.apk` (10.810.425 B, signed escrow) +
+  `SHA256SUMS-ui-20261218.txt`, sha256
+  `cfdd4d37698828589b7f1f702f4772684cf34884c131831056c4b5a07a972cfa`
+- Verifikasi lokal: `sha256sum -c` LULUS; struktur `unzip -l` (classes.dex +
+  `lib/arm64-v8a/libcadence_lib.so` + AndroidManifest, 936/690 entri); `apksigner` tidak
+  tersedia di sandbox → signature v2/v3 diverifikasi lewat magic blok `APK Sig Block 42`
+  (debug block 4088 B, release 8184 B); `apksigner verify --print-certs` tetap wajib di
+  device (checklist I).
+
 ## 8. Risiko / catatan device (lanjut ke REAL_DEVICE_TEST_CHECKLIST.md)
 
 1. Versi WebView OEM mempengaruhi `mWebView.onPause()` vs media — countermeasure aktif, wajib
@@ -124,3 +140,48 @@ Sumber: run CI `50432465542` / sha `cdd0071` (delivery/ di branch, checksum terv
    sudah menunggu visibility kembali.
 3. Semua izin/plugin/Kotlin diverifikasi compile di CI; perilaku runtime (notifikasi, lockscreen,
    back) diuji di device fisik.
+
+## 9. Misi UI/UX sentuh (presentasi Android) — SELESAI
+
+**Gerbang:** typecheck LULUS · `npm run build` LULUS · `npm test` **669/670** (1 gagal;
+2 file gagal = pre-existing `tauriBridge.test.ts` + `_matasaburo_full.test.ts`, identik baseline
+sebelum misi) · **CI run `50514216890` (sha `1ea32cb`) SUKSES — `Desktop guard` (cargo check
+host + typecheck + test subset + build) + `Build APK` (cargo check Android + APK debug/release)
+hijau**. Catatan: `package.json` **tidak punya skrip `lint`** → tahap lint tidak ada; gerbang
+lokal = typecheck + test + build, ditambah kedua job CI di atas. Fixture audio sempat hilang
+(workspace re-clone, `.artifacts/` kosong) → diregenerasi dengan
+`python3 tests/fixtures/generate-audio.py` (numpy/soundfile/av/mutagen via pip `--user`).
+
+**Keputusan:** D-022…D-031 di DECISIONS_LOG.md (gate titlebar, swap bar, 4 tab, stacked FS,
+artwork FS, single-column rows, touch 44–56, GPU-only + blur-off, dvh/safe-area/adjustResize,
+class `.is-android`). Perubahan: 11 file (+667/−28) — `App.tsx`, `MobileMiniPlayer.tsx` (baru),
+`BottomNav.tsx`, `FullscreenControls.tsx`, `TrackList.tsx`, `MarqueeText.tsx`, `platform.ts`,
+`mobile.css` (+417), `views.css`, `AndroidManifest.xml`, `DECISIONS_LOG.md`.
+
+**Hasil per area (ringkas):**
+
+- **Shell**: titlebar digate `!isAndroid()`; PlayerBar → MobileMiniPlayer (testid pin utuh:
+  `player-bar`/`open-now-playing`/`play-toggle`); bar hilang saat idle (`:has()` men-zero
+  `--player-height`); `100dvh`; `overflow-x: clip`; toast di atas nav+safe-area.
+- **Navigasi**: BottomNav 4 tab (Lyrics dibuka dari tap mini-player).
+- **Now Playing**: branch Android menumpuk seek(40px, thumb selalu tampil) → transport
+  prev44/play56/next44 → shuffle/repeat/queue; zona duplikat/volume/PiP tidak dirender; artwork
+  FS tampil terpusat (override container ≤900) dengan grid 3 baris; safe-area atas+bawah;
+  panel (lyrics off) pakai disc 44/play 56.
+- **Daftar lagu**: single-column, subteks "artist · durasi" (`.row-duration` baru; desktop
+  `display:contents` → tak berubah), thumb 44, ⋮/heart 44 tanpa hover, header disembunyikan
+  (OVERSCAN 8 menyerap geserannya).
+- **Performa**: 2 offender transisi layout dimatikan; blur FS glass → solid; shelf arrows
+  sembunyi di `(hover:none)`; MarqueeText abaikan pointer sentuh; handoff WAAPI kartu auto-off
+  (tanpa `.player-bar`); `PlayerLayoutMotion` tak disentuh (query class → degradasi otomatis).
+- **Keyboard**: manifest `android:windowSoftInputMode="adjustResize"`.
+- **Overlay hijau/kuning/oranye (laporan device)**: audit source NUL (greps CSS/JS/SVG/shader/
+  textContent/Default.css) → **bukan aplikasi Cadence**; pola batang warna di pojok bawah =
+  kandidat kuat "Profile GPU rendering / Show taps" bawaan OEM (Settings → Developer options).
+  Checklist J meminta pencatatan kapan muncul.
+
+**Delivery:** artefak CI (delivery/, sha `1ea32cb`) → Drive `Cadence-Android-Builds/`:
+`01-debug/` 2 chunk + SHA256SUMS, `02-release/` APK + SHA256SUMS (penamaan
+`cadence-android-ui-*-20261218.apk`, lama tidak ditimpa); `00-checkpoints/` menerima dokumen
+ini + DECISIONS_LOG + checklist (seksi J baru) + patch & source archive build. `delivery/`
+dihapus dari pohon branch setelah terverifikasi di Drive (keputusan lama: repo tetap ramping).

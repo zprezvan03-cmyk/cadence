@@ -91,6 +91,31 @@ kritis di release APK.
       dari keystore ter-backup; bukan debug key — jika debug key, catat di laporan).
 - [ ] Install release APK di atas debug APK (upgrade) sukses jika package & signing sama.
 
+## J. UI/UX sentuh (misi presentasi Android)
+
+- [ ] **Mini-player**: muncul di atas bottom nav saat ada lagu; thumb ±46px, judul/artist terpotong
+      rapi (ellipsis), progress hairline bergerak; play/pause 48px terasa; tap area selain play
+      membuka Now Playing; tanpa lagu → bar hilang & konten full-height (tak ada slot kosong).
+- [ ] **Bottom nav 4 tab** (Home/Search/Songs/Settings) — lebar tab >44px, aktif mengikuti route,
+      tak ada tab Lyrics (NP dari tap mini-player).
+- [ ] **Now Playing**: artwork tampil terpusat + judul/artist jelas (baik profil default maupun
+      "metadata di atas"); bar bawah tersusun stack — seek+ waktu, prev44/play56/next44, lalu
+      shuffle/repeat/queue; tombol tutup (X) bekerja; **Back Android** menutup NP/queue dulu,
+      keluar app hanya dari home.
+- [ ] **Seek sentuh**: target ≥40px, thumb selalu terlihat (tanpa hover), drag mulus tanpa
+      ikut men-scroll halaman; waktu kanan (sisa) bisa diketuk ≥44px.
+- [ ] **Daftar lagu**: single-column — thumb 44px, judul ellipsis, subteks "artist · durasi",
+      tombol ⋮ 44px terlihat (tidak perlu hover) → menu konteks terbuka; item menu ≥44px.
+- [ ] **Search**: ketuk kolom → keyboard muncul, kolom ikut naik (adjustResize), hasil tak
+      tertutup keyboard; back menutup keyboard dulu.
+- [ ] **Performa**: gulir lirik + ganti lagu tanpa frame drop mencolok; tak ada kilatan
+      backdrop blur berat (glass sudah disolidkan); tak ada animasi layout (width/left) yang
+      terlihat; `adb shell dumpsys gfxinfo <pkg>` jarak frame wajar.
+- [ ] **Overlay warna hijau/kuning/oranye** di pojok layar: bila muncul, catat kapan —
+      kemungkinan "Show taps / Profile GPU rendering" bawaan OEM (Settings → Developer options),
+      **bukan** aplikasi Cadence (audit source code sudah nihil).
+- [ ] Judul panjang di mini-player/daftar tidak membuat baris melebar (overflow-x tetap terpotong).
+
 ---
 Catatan pengisian: tempel hasil `adb logcat -s Cadence`, `dumpsys meminfo`, dan `dumpsys
 batterystats` ringkas ke bagian komentar setiap poin G/D agar BUILD_REPORT final punya angka nyata.
