@@ -246,11 +246,15 @@ export function MarqueeText({
 
     hoveredHosts.current.clear();
     focusedHosts.current.clear();
+    // Touch taps fire pointerenter too; without this guard a tap would leave the label
+    // scrolling until something else hovered. Keyboard focus still starts it below.
     const onEnter = (event: Event) => {
+      if ((event as PointerEvent).pointerType === "touch") return;
       hoveredHosts.current.add(event.currentTarget as Element);
       setHostHovered(true);
     };
     const onLeave = (event: Event) => {
+      if ((event as PointerEvent).pointerType === "touch") return;
       hoveredHosts.current.delete(event.currentTarget as Element);
       if (hoveredHosts.current.size === 0) setHostHovered(false);
     };
@@ -351,8 +355,12 @@ export function MarqueeText({
       data-tauri-drag-region={draggable || undefined}
       className={`marquee${className ? ` ${className}` : ""}`}
       title={tooltip}
-      onPointerEnter={() => setSelfHovered(true)}
-      onPointerLeave={() => setSelfHovered(false)}
+      onPointerEnter={(event: { pointerType: string }) => {
+        if (event.pointerType !== "touch") setSelfHovered(true);
+      }}
+      onPointerLeave={(event: { pointerType: string }) => {
+        if (event.pointerType !== "touch") setSelfHovered(false);
+      }}
       onFocus={() => setSelfFocused(true)}
       onBlur={() => setSelfFocused(false)}
     >

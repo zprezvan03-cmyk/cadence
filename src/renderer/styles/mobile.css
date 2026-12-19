@@ -56,7 +56,7 @@
     display: grid;
     grid-row: 3;
     grid-column: 1 / -1;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     height: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px));
     padding-bottom: env(safe-area-inset-bottom, 0px);
     border-top: 1px solid var(--border);
@@ -112,8 +112,8 @@
   /* --------------------------------------------------- always-on GPU budget */
   /* Kill the always-rendered chrome blurs (sidebar is hidden anyway; the player bar
      otherwise re-blurs every composited frame under scrolling content) and pin solid
-     surfaces in their place. Lyrics surfaces keep their glass — they sit over the live
-     Kawarp background where legibility needs it. */
+     surfaces in their place. The fullscreen lyrics glass is handled in the blur-off
+     block at the end of this file. */
   .player-bar,
   .context-menu,
   .modal,
@@ -248,3 +248,414 @@
 
 .debug-log__list li[data-level="warn"] { color: #f2c14e; }
 .debug-log__list li[data-level="error"] { color: #ff7b72; }
+
+/* ============================================================================
+   Android presentation layer (mission UI/UX): touch sizes, the stacked Now
+   Playing bar, single-column track rows, GPU-only motion and blur-off for the
+   glass that always sits on screen. Desktop windows keep a 1040px minimum, so
+   none of this reaches them; `.is-android` marks the rules that must also skip
+   a narrow desktop devtools preview (which renders the desktop components).
+   ========================================================================== */
+@media (max-width: 860px) {
+  /* ----------------------------------------------------------- shell rows */
+  /* New mode parks the desktop bar as a floating card over a single content
+     row; Android stacks content / mini-player / nav instead. Same selector as
+     the global rule — this file loads last. */
+  [data-ui-mode="new"] .app-shell:not(.is-immersive) {
+    grid-template-rows: minmax(0, 1fr) var(--player-height) auto;
+  }
+
+  /* No track → no mini-player → give the row (and every offset that reads
+     --player-height) back to the content. Desktop devtools still renders the
+     player bar, so this stays Android-only. */
+  .is-android .app-shell:not(:has(.mobile-mini)) {
+    --player-height: 0px;
+  }
+
+  /* The desktop bar, when a narrow devtools preview renders it, sits in the
+     grid like the legacy bar instead of the new-mode floating card (whose
+     left offset follows a sidebar that is hidden here). */
+  [data-ui-mode="new"] .player-bar {
+    position: static;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    width: auto;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    transition: none;
+  }
+
+  /* Horizontal overflow never scrolls the shell (the content scroller already
+     clips via `overflow: hidden auto`; `clip` avoids creating a second
+     scroll container here). */
+  .app-shell {
+    overflow-x: clip;
+  }
+
+  /* --------------------------------------------------------- mini-player */
+  .mobile-mini {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: var(--player-height);
+    padding: 0 8px;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    z-index: 35;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .mobile-mini-progress {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 3px;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .mobile-mini-progress > span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transform-origin: left center;
+    transition: transform 200ms linear;
+  }
+
+  .mobile-mini-open {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 6px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .mobile-mini-open:active {
+    background: var(--surface-2);
+  }
+
+  .mobile-mini .artwork-xs {
+    flex: none;
+    width: 46px;
+    height: 46px;
+  }
+
+  .mobile-mini-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+
+  .mobile-mini-title,
+  .mobile-mini-artist {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-mini-title {
+    font-size: 13.5px;
+    font-weight: 550;
+  }
+
+  .mobile-mini-artist {
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+
+  .mobile-mini-play {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 999px;
+    background: #fff;
+    color: #0b0b10;
+    cursor: pointer;
+  }
+
+  /* --------------------------------------------------------- touch seek */
+  .seek-wrapper {
+    height: 40px;
+  }
+
+  input[type="range"].seek {
+    height: 40px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* The thumb is hover-revealed on desktop; touch has no hover, so it stays. */
+  .seek-wrapper input[type="range"].seek::-webkit-slider-thumb {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  .seek-row .time {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    min-height: 44px;
+  }
+
+  [data-ui-mode="new"] .lyrics-view.is-fullscreen .seek-row .time {
+    width: 44px;
+  }
+
+  /* ------------------------------------------------------ fullscreen NP */
+  /* Re-show the hero artwork the ≤900px container drops (a profile that hides
+     artwork stays hidden) and centre the heading under it. */
+  .lyrics-view.is-fullscreen:not([data-profile-artwork="hidden"]) .fs-artwork {
+    display: block;
+  }
+
+  .lyrics-view.is-fullscreen {
+    --fs-art-size: min(58vw, 30vh);
+  }
+
+  /* Three explicit rows — side (artwork + heading), header (mode tabs / exit),
+     body — so a profile that keeps the heading in the header never overlaps
+     the artwork. Panel mode keeps its own two-row layout. */
+  .lyrics-view.is-fullscreen:not(.is-lyrics-off) {
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+
+  .lyrics-view.is-fullscreen:not(.is-lyrics-off) .fs-side {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  .lyrics-view.is-fullscreen:not(.is-lyrics-off) .lyrics-header {
+    grid-row: 2;
+    grid-column: 1;
+  }
+
+  .lyrics-view.is-fullscreen:not(.is-lyrics-off) .lyrics-body {
+    grid-row: 3;
+    grid-column: 1;
+  }
+
+  .lyrics-view.is-fullscreen .fs-side {
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    width: auto;
+    margin: 0;
+    padding: calc(env(safe-area-inset-top, 0px) + 52px) 20px 6px;
+    text-align: center;
+    transform: none;
+  }
+
+  .lyrics-view.is-fullscreen .fs-side .lyrics-heading {
+    margin-top: 0;
+    text-align: center;
+  }
+
+  .lyrics-view.is-fullscreen .fs-page-actions {
+    top: calc(env(safe-area-inset-top, 0px) + 18px);
+  }
+
+  /* Safe-area under the stacked bar (panel mode keeps its own margin: 0). */
+  .lyrics-view.is-fullscreen .fs-controls:not(.is-panel) {
+    margin-bottom: calc(clamp(10px, 1.8cqh, 18px) + env(safe-area-inset-bottom, 0px));
+  }
+
+  [data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls:not(.is-panel) {
+    margin-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Touch sizes: 44px tools / 56px play — beats new-mode's 34/38px sizes. */
+  .lyrics-view.is-fullscreen .fs-controls {
+    --np-control-button-size: 44px;
+    --np-play-button-size: 56px;
+  }
+
+  [data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls :is(.icon-button, .fs-bar-disc) {
+    width: 44px;
+    height: 44px;
+  }
+
+  [data-ui-mode="new"] .lyrics-view.is-fullscreen .fs-controls :is(.fs-bar-play, .play-button) {
+    width: 56px;
+    height: 56px;
+  }
+
+  .lyrics-view.is-fullscreen .fs-controls .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .lyrics-view.is-fullscreen .fs-controls .play-button {
+    width: 56px;
+    height: 56px;
+  }
+
+  .lyrics-view.is-fullscreen .fs-bar-disc {
+    width: 44px;
+    height: 44px;
+  }
+
+  .lyrics-view.is-fullscreen .fs-bar-play {
+    width: 56px;
+    height: 56px;
+  }
+
+  /* The Android bar stacks its own rows; a narrow devtools preview of the
+     desktop bar stacks its three zones the same way. */
+  .lyrics-view.is-fullscreen .fs-controls-row {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .lyrics-view.is-fullscreen .fs-player-track {
+    width: min(100%, 420px);
+  }
+
+  .lyrics-view.is-fullscreen .fs-player-right {
+    justify-content: center;
+  }
+
+  .fs-controls .fs-mobile-transport,
+  .fs-controls .fs-mobile-tools {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
+
+  /* -------------------------------------------------- single-column rows */
+  .track-list .track-head {
+    display: none;
+  }
+
+  .track-list .track-row,
+  .track-list.compact .track-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 0 6px;
+  }
+
+  .track-list .col-index,
+  .track-list .col-album,
+  .track-list .col-duration {
+    display: none;
+  }
+
+  .track-list .artwork-xs {
+    width: 44px;
+    height: 44px;
+  }
+
+  .track-list .subtitle-line {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .track-list .subtitle-text {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .track-list .row-duration {
+    display: inline;
+    flex: none;
+    color: var(--text-faint);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .track-list .col-actions {
+    gap: 2px;
+  }
+
+  .track-list .col-actions .icon-button {
+    width: 44px;
+    height: 44px;
+    opacity: 1;
+  }
+
+  /* -------------------------------------------------------- context menu */
+  .context-menu button {
+    min-height: 44px;
+    padding: 10px 12px;
+    font-size: 14px;
+  }
+
+  .context-menu {
+    max-height: calc(100dvh - 20px);
+  }
+
+  /* ------------------------------------------------------ GPU-only motion */
+  /* The codebase's two layout-property transitions (new-mode bar `left`,
+     decode progress `width`) — Android animates transform/opacity only; the
+     WAAPI card handoff already disables itself without a .player-bar. */
+  [data-ui-mode="new"] .player-bar {
+    transition: none;
+  }
+
+  .decode-progress-bar {
+    transition: none;
+  }
+
+  /* ------------------------------------------------------------ blur-off */
+  /* The @supports block in global.css re-glasses these surfaces; on Android
+     they are always on screen, so the blur is replaced with solid colour —
+     D-014's legibility, without the per-frame cost. */
+  .lyrics-view.is-fullscreen .fs-controls,
+  .lyrics-view.is-fullscreen .fs-mode-tabs,
+  .lyrics-view.is-fullscreen .fs-page-actions .fs-exit,
+  .lyrics-view.is-fullscreen .lyrics-tools,
+  .lyrics-view.is-fullscreen .lyrics-dock,
+  .lyrics-view.is-fullscreen .dock-popover {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  .lyrics-view.is-fullscreen .fs-controls {
+    background-color: #1b1b1d !important;
+  }
+
+  .lyrics-view.is-fullscreen
+    :is(.fs-mode-tabs, .fs-page-actions .fs-exit, .lyrics-tools, .lyrics-dock, .dock-popover) {
+    background-color: var(--bg-elevated) !important;
+  }
+
+  .lyrics-view.is-fullscreen .lyrics-tools:hover {
+    background-color: var(--surface-3) !important;
+  }
+
+  /* Swiping replaces the shelf arrows; their blurred caps only cost frames. */
+  @media (hover: none) {
+    .shelf-scroll-controls {
+      display: none;
+    }
+  }
+
+  /* Toasts clear the bottom navigation (the fullscreen rule in lyrics.css
+     still wins inside Now Playing, where --fs-footer-height already includes
+     the safe-area margin). */
+  .toast {
+    bottom: calc(var(--player-height) + var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px) + 12px);
+  }
+}

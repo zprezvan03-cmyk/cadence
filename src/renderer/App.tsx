@@ -3,6 +3,7 @@
  */
 
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { isAndroid } from "../shared/platform";
 import { useCurrentMediaItem, useCurrentTrack } from "./app/hooks";
 import { useAutofetchLyrics } from "./features/lyrics/useAutofetch";
 import { useLastFmScrobbler } from "./features/scrobble/useLastFmScrobbler";
@@ -28,6 +29,7 @@ import { LibraryView } from "./features/library/LibraryView";
 import { HistoryView } from "./features/history/HistoryView";
 import { LyricsView } from "./features/lyrics/LyricsView";
 import { MiniPlayer } from "./features/player/MiniPlayer";
+import { MobileMiniPlayer } from "./features/player/MobileMiniPlayer";
 import { PlayerBar } from "./features/player/PlayerBar";
 import { PlayerLayoutMotion, type PlayerLayout } from "./features/player/PlayerLayoutMotion";
 import { useMiniWindow } from "./features/player/useMiniWindow";
@@ -151,8 +153,8 @@ export function App() {
     }
   }, [chrome.fullscreen, immersive, miniRequested, miniPlayer]);
   // The title bar is only drawn when the OS frame is off (Windows); immersive and native fullscreen
-  // hand the whole window to the content.
-  const titleBar = chrome.undecorated && !chrome.fullscreen && !immersive;
+  // hand the whole window to the content. Android is always decor-less with no draggable frame.
+  const titleBar = !isAndroid() && chrome.undecorated && !chrome.fullscreen && !immersive;
 
   const browseKey = route.name === "search" ? "search" : `${route.name}-${JSON.stringify(route)}`;
   const viewKey = immersive ? "now-playing-fullscreen" : browseKey;
@@ -214,7 +216,7 @@ export function App() {
               {immersive ? <NowPlayingRoute fullscreen /> : renderRoute(route)}
             </div>
           </main>
-          {!immersive ? <PlayerBar /> : null}
+          {!immersive ? (isAndroid() ? <MobileMiniPlayer /> : <PlayerBar />) : null}
           {!immersive ? <BottomNav /> : null}
           <QueuePanel />
           <PlaylistPicker />

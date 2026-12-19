@@ -575,6 +575,16 @@
   min-width: 0;
 }
 
+/* Desktop keeps the subtitle exactly where it was: the wrapper disappears into the title
+   block and the mobile-only duration stays hidden beside the desktop duration column. */
+.subtitle-line {
+  display: contents;
+}
+
+.row-duration {
+  display: none;
+}
+
 .title-text {
   display: block;
   font-size: 13.5px;

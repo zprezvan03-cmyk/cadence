@@ -180,4 +180,72 @@ Debug APK >100 MB juga memaksa chunking untuk Drive (limit upload Arena100 MB) �
 `cat` ada di folder `01-debug`. Bug false-success pada step delivery (errexit mati dalam
 konteks `if`) diperbaiki dengan subshell `( set -e; … )` + log stage selalu di-escrow.
 
+**D-022 — Chrome desktop digate `!isAndroid()` + swap bar (Fase 2).** `App.tsx`:
+`titleBar = !isAndroid() && chrome.undecorated && !chrome.fullscreen && !immersive` (Android
+selalu decor-less, tanpa strip drag); slot `player-slot` jadi
+`isAndroid() ? <MobileMiniPlayer/> : <PlayerBar/>` saat `!immersive`. Testid pin dipertahankan
+di kedua komponen (`player-bar`, `open-now-playing`, `play-toggle`) sehingga
+`now-playing-layout:808` (length 1) dan fokus-return tetap valid; `open-mini-player` (PiP) tidak
+dirender di Android. `isAndroid()` di-import dari `shared/platform`.
+
+**D-023 — BottomNav 4 tab.** Destinasi Home/Search/Songs/Settings; tab Lyrics dihapus (aksi
+`now-playing` ikut dibuang) — overlay NP dibuka dari tap mini-player. `grid-template-columns:
+repeat(4)` di mobile.css. Test hanya membaca `.nav-item` sidebar → aman.
+
+**D-024 — `MobileMiniPlayer` komponen baru** (bukan versi mengecilkan PlayerBar): footer
+`data-testid="player-bar"` berisi progress hairline 3px (`transform: scaleX`, GPU), tombol
+`open-now-playing` (thumb `artwork-xs` 46px + judul/artist trunc), dan `play-toggle` 48px
+(`stopPropagation` — tap lain pada footer membuka NP). `return null` tanpa `MediaItem`; shell
+Android men-zero `--player-height` lewat `.is-android .app-shell:not(:has(.mobile-mini))`
+(syarat `.is-android` agar devtools desktop sempit yang tetap render PlayerBar tak ikut runtuh).
+
+**D-025 — FS Android branch di `FullscreenControls` (sebelum cabang newMode/legacy).**
+`FullscreenControlsMobile`: stack `SeekRow` → transport (`prev .icon-button`44 / `play-button`
+56 ber-testid `play-toggle` + `data-player-part="transport"` / `next`44) → baris tools
+shuffle/repeat/queue. Zona desktop (duplikat track, volume, PiP mini, heart) tidak dirender;
+tombol tutup tetap `fs-page-actions` di atas; Back Android tetap oleh `mediaService`.
+`isAndroid()` konstan per sesi → urutan hook aman. CSS sempit juga men-stack `.fs-controls-row`
+3 zona untuk pratinjau devtools.
+
+**D-026 — FS artwork tampil + grid 3 baris di layar sempit.** Override container ≤900 yang
+menyembunyikan `.fs-artwork` dengan
+`:not([data-profile-artwork="hidden"])` (profil sembunyi tetap sembunyi), `--fs-art-size:
+min(58vw, 30vh)`, `.fs-side` dipusatkan dengan padding atas `safe-area + 52px`, dan baris eksplisit
+`side=1 / header=2 / body=3` (`:not(.is-lyrics-off)`) supaya profil `metadataSlot:"top"` tidak
+menumpuk judul di atas artwork; panel mode (lyrics off) memakai 2-barisnya sendiri.
+
+**D-027 — TrackList single-column.** Sembunyikan `.track-head` + kolom index/album/duration;
+grid `minmax(0,1fr) auto`; subteks baru `.subtitle-line` (desktop `display: contents` di
+views.css → tampilan desktop tak berubah) berisi artist + `.row-duration` (baru, `display:none`
+di desktop); thumb 44px; `col-actions` dua tombol 44px `opacity:1`. `ROW_HEIGHT_PX` tetap 58 —
+virtualization aman (head-hide bergeser offset ≤40px, OVERSCAN 8 baris ≈464px menutup).
+
+**D-028 — Target sentuh 44–56px.** Seek: wrapper/input 40px + `touch-action:none` +
+`user-select:none` + thumb selalu tampil (baseline `opacity:0` hanya untuk hover desktop);
+`.time`/`.time-end` 44px (aturan kuat `[data-ui-mode] … .seek-row .time` mengalahkan
+`width:34px` new-mode); context-menu buttons `min-height:44` + `max-height:100dvh`; ukuran FS
+44/56 lewat var `--np-control-button-size/--np-play-button-size` + override langsung dengan
+selector setara-spesifisitas di mobile.css (terakhir → menang atas `width:34/38px` global).
+
+**D-029 — Motion GPU-only + blur-off.** Matikan dua transisi properti layout:
+`transition:left` bar new-mode (global:2081) dan `transition:width` `.decode-progress-bar`
+(views:1686); handoff WAAPI kartu otomatis mati di Android (tak ada `.player-bar` →
+`cardResize=false`). Blur daftar `@supports` global (fs-controls, fs-mode-tabs, fs-exit,
+lyrics-tools, lyrics-dock, dock-popover) dimatikan + latarnya disolidkan (fs-controls
+`#1b1b1d`, sisanya `--bg-elevated`) — legibilitas D-014 tanpa biaya per-frame; shelf arrows
+dihapus pada `(hover:none)` (swipe menggantikan); `MarqueeText` mengabaikan
+`pointerType==="touch"` pada pointerenter/leave (host + self), fokus keyboard tetap.
+
+**D-030 — Vertikal 100dvh + safe-area + keyboard.** `.app-shell { height:100dvh }`;
+safe-area: `fs-page-actions` atas, `fs-controls` bawah lewat `margin-bottom` (ikut terukur ke
+`--fs-footer-height` → dock/scroll-padding/toast ikut benar), `fs-side` atas; toast naik
+`player + nav + safe + 12`; AndroidManifest activity `windowSoftInputMode="adjustResize"`
+(WebView ikut resize → input Search tak tertutup keyboard); `overflow-x: clip` di `.app-shell`
+(`.content-scroll` sudah `overflow:hidden auto`).
+
+**D-031 — Penanda `.is-android` di `<html>`.** `shared/platform.ts` men-toggle class saat
+module-load dan di `setRuntimePlatformKind` (guard `typeof document`). Dipakai CSS yang boleh
+menimpa komponen desktop di viewport sempit (collapse `--player-height`) tetapi tidak boleh
+menimpa pratinjau devtools desktop — membedakan "Android" dari "jendela sempit".
+
 *(Entri berikutnya ditambahkan seiring fase berjalan.)*

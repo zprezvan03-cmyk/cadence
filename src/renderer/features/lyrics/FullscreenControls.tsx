@@ -14,6 +14,7 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type WheelEvent } from "react";
 import { Heart, ListMusic, Pause, PictureInPicture2, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
+import { isAndroid } from "../../../shared/platform";
 import type { MediaItem, RepeatMode, Track } from "../../../shared/types";
 import type { Dissolve } from "../../app/useDissolve";
 import { MarqueeText } from "../../components/MarqueeText";
@@ -368,6 +369,72 @@ export function FullscreenVolume() {
   );
 }
 
+/**
+ * The Android fullscreen bar: one stacked column sized for touch — the seek row with its times,
+ * the transport (prev / play / next), then a dedicated shuffle / repeat / queue row. The desktop
+ * three-zone grid (track identity + volume + picture-in-picture) cannot fit a phone width, so
+ * Android renders this instead. The close button lives in `fs-page-actions` above, and the system
+ * Back button is routed by mediaService.
+ */
+function FullscreenControlsMobile({ concealed = false }: { concealed?: boolean }) {
+  const queueOpen = useUi(state => state.queueOpen);
+  const toggleQueue = useUi(state => state.toggleQueue);
+  const { isPlaying, shuffle, repeat, toggle, next, previous, toggleShuffle, cycleRepeat } = useTransportState();
+
+  return (
+    <div className={`fs-controls fs-controls-mobile ${concealed ? "is-concealed" : ""}`} data-testid="fullscreen-controls">
+      <SeekRow />
+      <div className="transport fs-mobile-transport" data-player-part="transport">
+        <button type="button" className="icon-button" aria-label="Previous track" onClick={() => previous()}>
+          <SkipBack size={24} />
+        </button>
+        <button
+          type="button"
+          className="play-button"
+          aria-label={isPlaying ? "Pause" : "Play"}
+          data-testid="play-toggle"
+          onClick={() => void toggle()}
+        >
+          {isPlaying ? <Pause size={26} /> : <Play size={26} />}
+        </button>
+        <button type="button" className="icon-button" aria-label="Next track" onClick={() => void next(false)}>
+          <SkipForward size={24} />
+        </button>
+      </div>
+      <div className="fs-mobile-tools">
+        <button
+          type="button"
+          className={`icon-button ${shuffle ? "active" : ""}`}
+          aria-label="Shuffle"
+          aria-pressed={shuffle}
+          onClick={toggleShuffle}
+        >
+          <Shuffle size={20} />
+        </button>
+        <button
+          type="button"
+          className={`icon-button ${repeat !== "off" ? "active" : ""}`}
+          aria-label={`Repeat: ${repeat}`}
+          aria-pressed={repeat !== "off"}
+          onClick={cycleRepeat}
+        >
+          {repeat === "one" ? <Repeat1 size={20} /> : <Repeat size={20} />}
+        </button>
+        <button
+          type="button"
+          className={`icon-button ${queueOpen ? "active" : ""}`}
+          aria-label="Queue"
+          aria-expanded={queueOpen}
+          aria-controls={queueOpen ? "playback-queue" : undefined}
+          onClick={() => toggleQueue()}
+        >
+          <ListMusic size={20} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function FullscreenControls({
   track,
   cover,
@@ -381,6 +448,10 @@ export function FullscreenControls({
   // New mode runs the homescreen bar's own shared controls here; Legacy keeps this bar's
   // discs, expanding volume and animated favourite exactly as they were.
   const newMode = useSettings(state => state.settings?.appearance.uiMode) !== "legacy";
+
+  // Android always renders the stacked touch bar above; isAndroid() is fixed for the session,
+  // so the hook order never shifts between renders.
+  if (isAndroid()) return <FullscreenControlsMobile concealed={concealed} />;
 
   const favourite = track ? (newMode ? (
     <button

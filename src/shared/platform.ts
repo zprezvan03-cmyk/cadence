@@ -23,6 +23,9 @@ let runtimeKind: RuntimePlatformKind = detectFromUserAgent();
 
 export function setRuntimePlatformKind(kind: RuntimePlatformKind): void {
   runtimeKind = kind;
+  if (typeof document !== "undefined") {
+    document.documentElement.classList.toggle("is-android", isAndroid());
+  }
 }
 
 export function platformKindFromBootstrap(platform: string): RuntimePlatformKind {
@@ -32,4 +35,11 @@ export function platformKindFromBootstrap(platform: string): RuntimePlatformKind
 /** True only inside the Android app (never in desktop builds or dev browsers). */
 export function isAndroid(): boolean {
   return runtimeKind === "android";
+}
+
+// Mirror the runtime platform onto <html> so CSS can pick Android-specific presentation
+// (touch sizes, mini-player row collapse) without guessing from the viewport alone.
+// Guarded for non-DOM contexts (tests, backend imports).
+if (typeof document !== "undefined") {
+  document.documentElement.classList.toggle("is-android", isAndroid());
 }

@@ -95,7 +95,13 @@ const TrackRow = memo(function TrackRow({
         {showArtwork ? <Artwork src={track.artworkUrl} alt={track.album} size="xs" /> : null}
         <span className="title-block">
           <MarqueeText className="title-text" title={track.title}>{track.title}</MarqueeText>
-          <MarqueeText className="subtitle-text" title={track.artist}>{track.artist}</MarqueeText>
+          {/* Desktop lays the subtitle out as plain contents of the title block; mobile turns
+              the line into a flex row so the duration can sit beside the artist in the
+              single-column layout. */}
+          <span className="subtitle-line">
+            <MarqueeText className="subtitle-text" title={track.artist}>{track.artist}</MarqueeText>
+            <span className="row-duration">{track.duration ? formatTime(track.duration) : ""}</span>
+          </span>
         </span>
         {!track.playable || codecSupport(track) === "unsupported" ? (
           <span
