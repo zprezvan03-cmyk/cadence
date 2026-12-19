@@ -245,30 +245,37 @@ jobs:
         run: |
           set -uo pipefail
           LOG=/tmp/deliver.log
-          deliver() {
+          # Subshell (NOT an if-condition) so `set -e` stays active for every stage.
+          (
             set -e
+            echo "[stage] cwd=$(pwd)"
+            echo "[stage] dist-android:"; ls -la dist-android
             echo "[stage] mkdir"; mkdir -p delivery
             echo "[stage] cp"; cp dist-android/*.apk dist-android/SHA256SUMS.txt dist-android/*.tar.gz dist-android/*.patch delivery/
-            echo "[stage] ls"; ls -la delivery
+            echo "[stage] copied:"; ls -la delivery
+            APK_COUNT=$(ls delivery/*.apk 2>/dev/null | wc -l)
+            echo "[stage] apk count=$APK_COUNT"
+            test "$APK_COUNT" -ge 2
             echo "[stage] git config"; git config user.name "cadence-ci"; git config user.email "ci@cadence.local"
             echo "[stage] git add"; git add -f delivery
+            echo "[stage] git status:"; git status --short delivery | head
             if git diff --cached --quiet; then
-              echo "delivery unchanged"
-              return 0
+              echo "[stage] delivery unchanged"
+              exit 0
             fi
             echo "[stage] git commit"; git commit -m "ci: deliver Android build artifacts [skip ci]"
             echo "[stage] git push"; git push origin "HEAD:arena/2aed1e40-cadence"
-          }
-          if deliver >"$LOG" 2>&1; then
-            cat "$LOG"
-            exit 0
-          fi
+            echo "[stage] done"
+          ) >"$LOG" 2>&1
           STATUS=$?
-          echo "::error title=Deliver artifacts failed (exit $STATUS)::$(tr '\n' '\t' < "$LOG" | tail -c 1200)"
+          # Always escrow the log (success or failure) so the sandbox can inspect stages.
           NOTES=$(gh release view signing-bootstrap-PRIVATE --json body --jq .body 2>/dev/null || echo "no-escrow")
           { printf '%s\n\n```\nDELIVER-STEP-LOG (exit %s):\n' "$NOTES" "$STATUS"; tail -c 3000 "$LOG"; printf '\n```\n'; } > /tmp/notes.md
           gh release edit signing-bootstrap-PRIVATE --notes-file /tmp/notes.md || true
           cat "$LOG"
+          if [ "$STATUS" -ne 0 ]; then
+            echo "::error title=Deliver artifacts failed (exit $STATUS)::$(tr '\n' '\t' < "$LOG" | tail -c 1200)"
+          fi
           exit "$STATUS"
 
       - name: Publish failure diagnostics to branch
