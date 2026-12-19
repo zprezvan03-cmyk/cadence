@@ -252,9 +252,19 @@ jobs:
             echo "[stage] dist-android:"; ls -la dist-android
             echo "[stage] mkdir"; mkdir -p delivery
             echo "[stage] cp"; cp dist-android/*.apk dist-android/SHA256SUMS.txt dist-android/*.tar.gz dist-android/*.patch delivery/
+            # GitHub rejects files >100 MB; the debug APK carries unstripped symbols and is
+            # ~180 MB, so chunk anything above 95 MB (the sandbox reassembles with `cat`).
+            for f in delivery/*; do
+              sz=$(stat -c%s "$f")
+              if [ "$sz" -gt 95000000 ]; then
+                echo "[stage] split $f ($sz bytes)"
+                split -b 95m -d -a 2 "$f" "$f.part"
+                rm "$f"
+              fi
+            done
             echo "[stage] copied:"; ls -la delivery
-            APK_COUNT=$(ls delivery/*.apk 2>/dev/null | wc -l)
-            echo "[stage] apk count=$APK_COUNT"
+            APK_COUNT=$(ls delivery/app-*.apk delivery/app-*.apk.part00 2>/dev/null | wc -l)
+            echo "[stage] apk artifacts=$APK_COUNT"
             test "$APK_COUNT" -ge 2
             echo "[stage] git config"; git config user.name "cadence-ci"; git config user.email "ci@cadence.local"
             echo "[stage] git add"; git add -f delivery
