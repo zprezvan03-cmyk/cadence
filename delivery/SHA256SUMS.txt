@@ -1,0 +1,2 @@
+e15724f738b7ab79700d6b91c4ac6eb4532864e3d135ac719dad104bd00893d8  app-universal-debug.apk
+bec7f82f684b2b5bd2bedcd762a57a20eafa10d7cad41ff491f31ebcd26b3635  app-universal-release.apk
