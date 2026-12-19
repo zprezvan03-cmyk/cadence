@@ -235,41 +235,77 @@ jobs:
 
       # Git-based transfer of the (non-secret) build outputs: the sandbox host may only reach
       # github.com, so Actions artifacts (azure blob storage) are unreadable from there.
+      # On failure the step log is appended to the draft-release escrow body (readable from
+      # the sandbox) because Actions step logs are unreachable there too.
       - name: Deliver artifacts via branch
         if: success()
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          mkdir -p delivery
-          cp dist-android/*.apk dist-android/SHA256SUMS.txt dist-android/*.tar.gz dist-android/*.patch delivery/
-          ls -la delivery
-          git config user.name "cadence-ci"
-          git config user.email "ci@cadence.local"
-          git add -f delivery
-          if git diff --cached --quiet; then
-            echo "delivery unchanged"
+          set -uo pipefail
+          LOG=/tmp/deliver.log
+          deliver() {
+            set -e
+            echo "[stage] mkdir"; mkdir -p delivery
+            echo "[stage] cp"; cp dist-android/*.apk dist-android/SHA256SUMS.txt dist-android/*.tar.gz dist-android/*.patch delivery/
+            echo "[stage] ls"; ls -la delivery
+            echo "[stage] git config"; git config user.name "cadence-ci"; git config user.email "ci@cadence.local"
+            echo "[stage] git add"; git add -f delivery
+            if git diff --cached --quiet; then
+              echo "delivery unchanged"
+              return 0
+            fi
+            echo "[stage] git commit"; git commit -m "ci: deliver Android build artifacts [skip ci]"
+            echo "[stage] git push"; git push origin "HEAD:arena/2aed1e40-cadence"
+          }
+          if deliver >"$LOG" 2>&1; then
+            cat "$LOG"
             exit 0
           fi
-          git commit -m "ci: deliver Android build artifacts [skip ci]"
-          git push origin "HEAD:arena/2aed1e40-cadence"
+          STATUS=$?
+          echo "::error title=Deliver artifacts failed (exit $STATUS)::$(tr '\n' '\t' < "$LOG" | tail -c 1200)"
+          NOTES=$(gh release view signing-bootstrap-PRIVATE --json body --jq .body 2>/dev/null || echo "no-escrow")
+          { printf '%s\n\n```\nDELIVER-STEP-LOG (exit %s):\n' "$NOTES" "$STATUS"; tail -c 3000 "$LOG"; printf '\n```\n'; } > /tmp/notes.md
+          gh release edit signing-bootstrap-PRIVATE --notes-file /tmp/notes.md || true
+          cat "$LOG"
+          exit "$STATUS"
 
       - name: Publish failure diagnostics to branch
         if: always() && failure()
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p ci-diagnostics
-          cp /tmp/sdk-diag.log ci-diagnostics/sdk-diag.txt 2>/dev/null || true
-          cp /tmp/build-debug.log ci-diagnostics/build-debug.txt 2>/dev/null || true
-          cp /tmp/build-release.log ci-diagnostics/build-release.txt 2>/dev/null || true
-          git config user.name "cadence-ci"
-          git config user.email "ci@cadence.local"
-          git add -f ci-diagnostics
-          if git diff --cached --quiet; then
-            echo "no diagnostics to commit"
+          set -uo pipefail
+          LOG=/tmp/publish.log
+          publish() {
+            set -e
+            mkdir -p ci-diagnostics
+            cp /tmp/sdk-diag.log ci-diagnostics/sdk-diag.txt 2>/dev/null || true
+            cp /tmp/build-debug.log ci-diagnostics/build-debug.txt 2>/dev/null || true
+            cp /tmp/build-release.log ci-diagnostics/build-release.txt 2>/dev/null || true
+            git config user.name "cadence-ci"
+            git config user.email "ci@cadence.local"
+            git add -f ci-diagnostics
+            if git diff --cached --quiet; then
+              echo "no diagnostics to commit"
+              return 0
+            fi
+            git commit -m "ci: publish build diagnostics from failed run [skip ci]"
+            git push origin "HEAD:arena/2aed1e40-cadence"
+          }
+          if publish >"$LOG" 2>&1; then
+            cat "$LOG"
             exit 0
           fi
-          git commit -m "ci: publish build diagnostics from failed run [skip ci]"
-          git push origin "HEAD:arena/2aed1e40-cadence"
+          STATUS=$?
+          echo "::error title=Publish diagnostics failed (exit $STATUS)::$(tr '\n' '\t' < "$LOG" | tail -c 1200)"
+          NOTES=$(gh release view signing-bootstrap-PRIVATE --json body --jq .body 2>/dev/null || echo "no-escrow")
+          { printf '%s\n\n```\nPUBLISH-STEP-LOG (exit %s):\n' "$NOTES" "$STATUS"; tail -c 3000 "$LOG"; printf '\n```\n'; } > /tmp/notes.md
+          gh release edit signing-bootstrap-PRIVATE --notes-file /tmp/notes.md || true
+          cat "$LOG"
+          exit "$STATUS"
 
   desktop-guard:
     name: Desktop guard (host cargo check + frontend)
