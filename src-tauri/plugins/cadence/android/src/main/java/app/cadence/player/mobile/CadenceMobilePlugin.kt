@@ -447,7 +447,6 @@ class CadenceMobilePlugin(private val activity: Activity) : Plugin(activity) {
           DocumentsContract.Document.COLUMN_SIZE,
           DocumentsContract.Document.COLUMN_MIME_TYPE,
           DocumentsContract.Document.COLUMN_LAST_MODIFIED,
-          DocumentsContract.Document.COLUMN_FLAGS,
         ),
         null,
         null,
@@ -459,13 +458,11 @@ class CadenceMobilePlugin(private val activity: Activity) : Plugin(activity) {
         val cSize = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE)
         val cMime = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
         val cMod = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
-        val cFlags = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_FLAGS)
         while (cursor.moveToNext()) {
           val childDocId = cursor.getString(cDoc)
           if (!seenDocuments.add(childDocId)) continue
           val mime = cursor.getString(cMime) ?: ""
-          val flags = cursor.getInt(cFlags)
-          val isDir = flags and DocumentsContract.Document.FLAG_DIR_SUPPORTS_CHILDREN != 0
+          val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
           if (isDir) {
             if (depth + 1 <= maxSafDepth) queue.add(childDocId to (depth + 1))
             continue
@@ -532,7 +529,7 @@ class CadenceMobilePlugin(private val activity: Activity) : Plugin(activity) {
         ?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
       val album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
         ?.takeIf { it.isNotBlank() } ?: "Unknown Album"
-      val trackNo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TRACK_NUMBER)
+      val trackNo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
         ?.substringBefore('/')?.trim()?.toIntOrNull()
       val year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
         ?.toIntOrNull()
