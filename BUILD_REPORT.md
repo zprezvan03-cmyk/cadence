@@ -97,6 +97,7 @@ Renderer (React)
 | Delivery step "sukses" padahal push gagal | H1: errexit mati dalam konteks `if` → subshell `( set -e; … )` + stage log selalu di-escrow → **LULUS**. |
 | `npm test` 20 gagalan awal | Kumpulan: fixture audio belum ada → `pip install numpy soundfile av mutagen` + `python3 tests/fixtures/generate-audio.py` → sisa 2 gagalan = pre-existing di base (ekspektasi versi `beta.1` vs `beta.2`; `_matasaburo_full.test.ts` baca path API-key lokal Windows). |
 | typecheck `InvokeArgs` / path import | Spread `{ ...args }`; depth import `../../shared/platform`. |
+| Kotlin `Unresolved reference 'FLAG_DIR_SUPPORTS_CHILDREN'` + `'METADATA_KEY_TRACK_NUMBER'` (run `50583472721`) | H1: deteksi folder SAF via `MIME_TYPE_DIR` (konstanta dokumentasi-wajib, bukan flag) + nama asli `METADATA_KEY_CD_TRACK_NUMBER` → **LULUS** di run `50584411291`. Rust (host + aarch64) sudah compile bersih di run pertama — hanya Kotlin yang gagal. |
 
 Baseline kualitas lokal: typecheck ✓ · build ✓ · CI test subset 39/39 ✓ · full suite 669/670
 (2 pre-existing) ✓ · **CI: run `50432465542` (sha `cdd0071`) SUKSES — build + desktop-guard
@@ -185,3 +186,62 @@ class `.is-android`). Perubahan: 11 file (+667/−28) — `App.tsx`, `MobileMini
 `cadence-android-ui-*-20261218.apk`, lama tidak ditimpa); `00-checkpoints/` menerima dokumen
 ini + DECISIONS_LOG + checklist (seksi J baru) + patch & source archive build. `delivery/`
 dihapus dari pohon branch setelah terverifikasi di Drive (keputusan lama: repo tetap ramping).
+
+**Build file-access + performa (misi fd/MediaStore, run `50584411291` / sha `04f946c`) —
+penamaan BARU `*-media-*`, tak menimpa artefak lama:**
+
+- `01-debug/` — `cadence-android-media-debug-04f946c.apk.part00` (99.614.720 B) +
+  `.part01` (99.614.720 B) + `.part02` (51.125.243 B) → `cat` bertiga =
+  **250.354.683 B**, sha256
+  `4c1b9cedaaa1ba9e2f0d044886de8d42b8121f984a0289704a9dbcb944349028` (terverifikasi lokal
+  setelah perakitan) + `SHA256SUMS-media-04f946c.txt` (berisi instruksi reassembly)
+- `02-release/` — `cadence-android-media-release-04f946c.apk` (**11.770.809 B**, signed
+  escrow, arm64-v8a `libcadence_lib.so` 9,1 MB) sha256
+  `c5e9d887bab9274520490b300c0e84a16c7a41162a453a0803e384af6a2f1d90` + duplikat
+  SHA256SUMS ✓
+- `00-checkpoints/` — `cadence-source-04f946c.tar.gz` (8.444.794 B, 528 file) +
+  `android-port-04f946c.patch` (1.003.208 B) + `BUILD_REPORT-media-20261218.md` ✓
+- Debug membengkak (189→250 MB) karena profil dev kini `opt-level = 2/3` (D-038) +
+  debuginfo penuh — tidak memengaruhi release; release hanya +0,96 MB vs build UI.
+
+## 10. Misi file-access + performa (zero-stop) — SELESAI
+
+**Masalah akar (hasil audit):** (a) *library kosong* — alias izin `storage` =
+`READ_EXTERNAL_STORAGE` di-DENIED Android 13+ (API 33), `set_roots` jadi kosong → scan
+`EACCES` senyap; (b) *lambat* — `parseTrack` N+1 (buka+parse tiap file) + ekstrak artwork
+eager + Rust profil `opt-level = 0`; (c) *playback `content://` mustahil* — `File::open` tak
+bisa membuka URI konten (fd dari `ContentResolver` wajib di-handoff lintas batas WebView↔Rust).
+
+**Perbaikan (D-032…D-038, 24 file, +1.797/−127 pada `6a9ee99` + fix `04f946c`):**
+
+- **Izin**: alias `media-audio` = `READ_MEDIA_AUDIO` (+ `media_video/images`/`all_files`
+  disiapkan), `checkStorageAccess` API 30+ = `isExternalStorageManager`; Manifest +
+  `capabilities/mobile.json` ikut.
+- **Scan batch**: Kotlin `scanMediaStore` satu-kursor → array `preParsed` (durasi =
+  detik, `playable:true` wajib); frontend pakai hasilnya tanpa parseTrack N+1; fallback
+  parse file lama tetap untuk jalur non-MediaStore.
+- **Playback fd (D-034)**: `openMediaFd` (Kotlin) → `detachFd()` → `cmd_register_media_fd`
+  (registry LRU 8, `File` dimiliki Rust, ditutup di semua jalur: key/fingerprint invalid,
+  evict, decode selesai) → URL `cadence-media://fd/<b64(content-uri)>` (re-register
+  idempotent) → Rust serve stream + Range asli. MIME = `contentResolver.getType` ||
+  `mimeForCodec`. ALAC lewat `cmd_prepare_alac_playback_fd` (fingerprint = URI; probe ALAC
+  selalu sebelum cache-hit). TS `handleMediaRequestCore` fd → 404 (Rust yang serve).
+- **Album art lazy (D-035)**: `MediaStore.Albums` + thumb disimpan saat scan; tak ada
+  ekstraksi artwork per-baris.
+- **Perf Rust (D-038)**: `[profile.dev] opt-level = 2`, release = 3.
+- **Panel Diagnostik (D-036/D-037)**: `diagnostics.ts` + `DiagnosticsPanel` di Settings —
+  menampilkan versi build, jalur scan/allowlist, fd aktif, hasil permission check, metrik
+  playback — cara membaca: **Settings → Diagnostics** (ikon di header Settings).
+
+**Gerbang:** typecheck LULUS · `npm run build` LULUS · `npm test` **669/670** (identik
+baseline) · **CI run `50584411291` (sha `04f946c`) SUKSES — `Desktop guard` + `Build APK`
+(debug & release) hijau**. Satu kegagalan antara (`50583472721`): 2 error Kotlin
+(`FLAG_DIR_SUPPORTS_CHILDREN`, `METADATA_KEY_TRACK_NUMBER`) — teratasi dengan
+`MIME_TYPE_DIR` + `METADATA_KEY_CD_TRACK_NUMBER` (tabel §6). Verifikasi artefak lokal:
+`sha256sum` cocok `SHA256SUMS.txt`, ZIP + `APK Sig Block 42` hadir di kedua APK, isi
+`lib/arm64-v8a/` ✓.
+
+**Audit fd (final):** setiap `Err` di `cmd_register_media_fd`/`cmd_prepare_alac_playback_fd`
+menutup fd (owner File), registry menutup saat evict, Kotlin `detachFd()` = transfer
+ownership tunggal, frontend selalu register segera setelah `open_media_fd`, tidak ada
+blob Base64 di response protokol (hanya key path base64url yang memang pola lama).
