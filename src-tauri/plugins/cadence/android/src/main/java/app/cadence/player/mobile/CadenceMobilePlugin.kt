@@ -34,6 +34,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.security.MessageDigest
+import java.util.concurrent.Executors
 import org.json.JSONArray
 
 private const val TAG = "Cadence"
@@ -189,6 +190,15 @@ class CadenceMobilePlugin(private val activity: Activity) : Plugin(activity) {
   private val maxSafDocuments = 5000
   private val maxSafDepth = 8
 
+  /** Plugin commands execute on the WebView's main thread; the scan (per-file ALAC sniff
+   *  reads, retriever probes, SAF walks) and album-thumb work (loadThumbnail + JPEG encode)
+   *  block it past the 5 s ANR watchdog when run inline. Single-thread executors move the
+   *  I/O off the main thread and serialize overlapping requests instead of stacking them.
+   *  `invoke.resolve`/`reject` are safe from any thread (JNI → pending-call map → eval
+   *  posted to the event loop). */
+  private val scanExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "cadence-scan") }
+  private val thumbExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "cadence-thumb") }
+
   /**
    * One batched library scan: a single `MediaStore.Audio` query (IS_MUSIC ≠ 0, duration > 5 s)
    * plus an optional DocumentsContract walk of persisted SAF trees. Every row carries its
@@ -197,6 +207,13 @@ class CadenceMobilePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun scanMediaStore(invoke: Invoke) {
     val args = invoke.parseArgs(ScanMediaStoreArgs::class.java)
+    // Run the whole body off the main thread: it does per-file I/O (ALAC sniff reads up to
+    // ~390 KB per m4a, MediaMetadataRetriever probes, SAF walks) plus org.json serialization
+    // of every row — inline it trips the 5 s ANR watchdog on real libraries.
+    scanExecutor.execute { runScanMediaStore(args, invoke) }
+  }
+
+  private fun runScanMediaStore(args: ScanMediaStoreArgs, invoke: Invoke) {
     if (!storageGranted()) {
       val res = JSObject()
       res.put("granted", false)
@@ -679,14 +696,18 @@ class CadenceMobilePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun saveAlbumThumb(invoke: Invoke) {
     val args = invoke.parseArgs(SaveAlbumThumbArgs::class.java)
-    val res = JSObject()
-    try {
-      val fileName = resolveAlbumThumb(args)
-      if (fileName != null) res.put("fileName", fileName)
-    } catch (ex: Exception) {
-      Log.e(TAG, "saveAlbumThumb failed: ${ex.message}")
+    // loadThumbnail IPC + JPEG encode ≈ 100–500 ms per album; inline it stacks main-thread
+    // stalls while the list renders (same ANR class as the scan).
+    thumbExecutor.execute {
+      val res = JSObject()
+      try {
+        val fileName = resolveAlbumThumb(args)
+        if (fileName != null) res.put("fileName", fileName)
+      } catch (ex: Exception) {
+        Log.e(TAG, "saveAlbumThumb failed: ${ex.message}")
+      }
+      invoke.resolve(res)
     }
-    invoke.resolve(res)
   }
 
   private fun resolveAlbumThumb(args: SaveAlbumThumbArgs): String? {
