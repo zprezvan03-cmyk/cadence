@@ -98,6 +98,7 @@ Renderer (React)
 | `npm test` 20 gagalan awal | Kumpulan: fixture audio belum ada → `pip install numpy soundfile av mutagen` + `python3 tests/fixtures/generate-audio.py` → sisa 2 gagalan = pre-existing di base (ekspektasi versi `beta.1` vs `beta.2`; `_matasaburo_full.test.ts` baca path API-key lokal Windows). |
 | typecheck `InvokeArgs` / path import | Spread `{ ...args }`; depth import `../../shared/platform`. |
 | Kotlin `Unresolved reference 'FLAG_DIR_SUPPORTS_CHILDREN'` + `'METADATA_KEY_TRACK_NUMBER'` (run `50583472721`) | H1: deteksi folder SAF via `MIME_TYPE_DIR` (konstanta dokumentasi-wajib, bukan flag) + nama asli `METADATA_KEY_CD_TRACK_NUMBER` → **LULUS** di run `50584411291`. Rust (host + aarch64) sudah compile bersih di run pertama — hanya Kotlin yang gagal. |
+| **ANR saat scan** (laporan device, build `04f946c`) | H1: command plugin Tauri dieksekusi di **main thread WebView** (wry `jni_handle.exec` → UI thread); `scanMediaStore` inline melakukan I/O per-file (sniff ALAC ≤390 KB/m4a, retriever probe SAF, walk DocumentsContract) + serialisasi org.json ribuan baris → lewat watchdog 5 dtk. H2 (sekunder): `saveAlbumThumb` menumpuk `loadThumbnail` + JPEG encode di main thread saat list render. **FIX**: kedua body pindah ke single-thread executor (`cadence-scan`/`cadence-thumb`); `invoke.resolve` aman dari thread latar (JNI → pending-call map → eval dipost ke event loop). **LULUS** run `50599520232` (sha `34f09d9`). |
 
 Baseline kualitas lokal: typecheck ✓ · build ✓ · CI test subset 39/39 ✓ · full suite 669/670
 (2 pre-existing) ✓ · **CI: run `50432465542` (sha `cdd0071`) SUKSES — build + desktop-guard
@@ -203,6 +204,16 @@ penamaan BARU `*-media-*`, tak menimpa artefak lama:**
   `android-port-04f946c.patch` (1.003.208 B) + `BUILD_REPORT-media-20261218.md` ✓
 - Debug membengkak (189→250 MB) karena profil dev kini `opt-level = 2/3` (D-038) +
   debuginfo penuh — tidak memengaruhi release; release hanya +0,96 MB vs build UI.
+
+**Hotfix ANR (run `50599520232` / sha `34f09d9`) — paling baru, pakai ini:**
+
+- `01-debug/` — `cadence-android-media-debug-34f09d9.apk.part00/01/02` → `cat` =
+  250.354.683 B, sha256 `02971d0391cdddface15ea7b303559191afae60f415ae9fb7551ba5ece4aae42`
+  + `SHA256SUMS-media-34f09d9.txt`
+- `02-release/` — `cadence-android-media-release-34f09d9.apk` (11.770.809 B, signed),
+  sha256 `79fd200699bcf6284d215d5e05ad89f56a000fede103c2d414edcd84c357e352` + duplikat sums
+- Isi fix: `scanMediaStore` + `saveAlbumThumb` dieksekusi di worker thread (lihat baris ANR
+  di §6); perilaku scan/proof tidak berubah — hanya lokasi eksekusinya.
 
 ## 10. Misi file-access + performa (zero-stop) — SELESAI
 
