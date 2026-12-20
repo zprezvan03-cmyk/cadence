@@ -5,6 +5,10 @@
  * resolves to the same type the reference renders with, in every browser harness and in the
  * packaged app. Licence and provenance live next to the file in assets/fonts/NOTICE.txt.
  *
+ * Vite emits the woff2 as a hashed asset in dist/assets/ and tauri::generate_context! embeds the
+ * whole dist into the app binary — so the font lives inside libcadence_lib.so on Android and never
+ * shows up as a separate entry in `unzip -l *.apk`.
+ *
  * The app shell does not use it: "System default" keeps the platform UI font for chrome and this
  * face for lyrics, which is also how Better Lyrics behaves inside YouTube Music.
  */
