@@ -721,6 +721,11 @@ export interface AppSettings {
     onboardingStep: number;
   };
   scrobbling: LastFmSettings;
+  /**
+   * Persisted SAF tree URIs picked on Android (D-037). Deliberately separate from
+   * `folders`: allowlist/path logic must never see `content://` trees.
+   */
+  androidSafTrees: string[];
 }
 
 /** Rotation seed for the Home album shelves. A stale day key rolls over to a date-derived seed. */
@@ -1087,6 +1092,11 @@ export interface CadenceApi {
   player: {
     /** Decode an ALAC source to a seekable lossless PCM WAV cache and return its media URL. */
     prepareAlacSource(path: string): Promise<string>;
+    /**
+     * Registers a `content://` (Android Scoped Storage) source with the media protocol and
+     * returns its stream URL; inert for regular paths. `codec` is only a MIME fallback.
+     */
+    openContentSource(path: string, codec?: string | null): Promise<string>;
     reportState(state: PlayerSnapshot): Promise<void>;
     onCommand(listener: (command: MediaCommand) => void): () => void;
   };

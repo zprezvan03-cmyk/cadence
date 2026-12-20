@@ -54,7 +54,19 @@ export function decodePath(encoded: string): string | null {
   }
 }
 
+/**
+ * Android Scoped Storage sources (MediaStore / SAF). They are streamed through registered
+ * file descriptors (`fd/<key>` in the Rust protocol), never through path resolution —
+ * `posix.resolve("content://…")` would corrupt the URI.
+ */
+export function isContentUri(path: string | null | undefined): boolean {
+  return typeof path === "string" && (path.startsWith("content://") || path.startsWith("document://"));
+}
+
 export function toMediaUrl(path: string, kind: "file" | "art" = "file", platform?: PathPlatform): string {
+  if (kind === "file" && isContentUri(path)) {
+    return `${MEDIA_SCHEME}://fd/${encodePath(path)}`;
+  }
   const pathApi = resolvePathApi(platform, path);
   const normalized = pathApi === win32Path ? pathApi.resolve(stripWindowsDevicePrefix(path)) : pathApi.resolve(path);
   return `${MEDIA_SCHEME}://${kind}/${encodePath(normalized)}`;
@@ -76,6 +88,15 @@ export function toTauriMediaUrl(
   kind: "file" | "art" = "file",
   platform: PathPlatform = detectRuntimePlatform()
 ): string {
+  // content:// sources ride the `fd/` route (D-034): the key is the URI itself, registered
+  // descriptors resolve it at request time.
+  if (kind === "file" && isContentUri(path)) {
+    const encodedKey = encodePath(path);
+    if (platform === "win32" || isAndroid()) {
+      return `http://${MEDIA_SCHEME}.localhost/fd/${encodedKey}`;
+    }
+    return `${MEDIA_SCHEME}://localhost/fd/${encodedKey}`;
+  }
   const pathApi = resolvePathApi(platform, path);
   const normalized = pathApi === win32Path ? pathApi.resolve(stripWindowsDevicePrefix(path)) : pathApi.resolve(path);
   const encoded = encodePath(normalized);
@@ -124,7 +145,9 @@ export function inferArtworkMimeType(artworkUrl: string): string {
  * Parses both host-routed (`cadence-media://file/<b64>`) and Tauri path-routed
  * (`http://cadence-media.localhost/file/<b64>`, `cadence-media://localhost/file/<b64>`) media URLs.
  */
-export function parseMediaUrl(rawUrl: string): { kind: "file" | "art"; decodedPath: string } | { error: "bad-request" | "not-found" } {
+export function parseMediaUrl(
+  rawUrl: string
+): { kind: "file" | "art" | "fd"; decodedPath: string } | { error: "bad-request" | "not-found" } {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -142,7 +165,7 @@ export function parseMediaUrl(rawUrl: string): { kind: "file" | "art"; decodedPa
     rawPath = rawPath.slice(slash + 1).replace(/^\/+/, "");
   }
 
-  if (kind !== "file" && kind !== "art") {
+  if (kind !== "file" && kind !== "art" && kind !== "fd") {
     return { error: "not-found" };
   }
   if (!rawPath) return { error: "bad-request" };
@@ -174,6 +197,11 @@ export async function handleMediaRequest(request: Request, options: ServeOptions
         return new Response("Forbidden", { status: 403, headers: MEDIA_CORS_HEADERS });
       }
       return await options.serve(artworkPath, request);
+    }
+
+    if (parsed.kind === "fd") {
+      // Registered descriptors exist only inside the Android host's Rust protocol.
+      return new Response("Unknown media source", { status: 404, headers: MEDIA_CORS_HEADERS });
     }
 
     const allowedPath = options.allowlist.resolveAllowedPath(parsed.decodedPath);

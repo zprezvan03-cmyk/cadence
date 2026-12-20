@@ -438,6 +438,20 @@ export class LibraryStoreCore {
     return this.setTrackMetadata(id, { artworkFile });
   }
 
+  /**
+   * Stores scan-derived artwork (the lazy Android album thumbnails, D-035) as plain scanned
+   * state — unlike [setTrackArtwork] it must NOT create a user metadata override, so the
+   * "edited" semantics and clear-edit flow stay reserved for real user changes.
+   */
+  setScannedArtwork(id: number, artworkFile: string): boolean {
+    const track = this.getTrack(id);
+    if (!track || track.artworkFile === artworkFile) return false;
+    track.artworkFile = artworkFile;
+    this.persistTrack(track);
+    this.markDirty();
+    return true;
+  }
+
   /** Hides a track's cover in Cadence (the file's embedded artwork is untouched). */
   removeTrackArtwork(id: number): boolean {
     return this.setTrackMetadata(id, { artworkFile: null });

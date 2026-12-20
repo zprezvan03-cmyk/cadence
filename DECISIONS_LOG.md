@@ -249,3 +249,61 @@ menimpa komponen desktop di viewport sempit (collapse `--player-height`) tetapi 
 menimpa pratinjau devtools desktop — membedakan "Android" dari "jendela sempit".
 
 *(Entri berikutnya ditambahkan seiring fase berjalan.)*
+
+**D-032 — Model izin Android (akar "library kosong").** Audit Fase 1: `storageGranted()`
+mengecek `isExternalStorageManager()` (All-files, API30+) sementara `request_storage_access`
+di API≤29 memanggil alias `storage`=`READ_EXTERNAL_STORAGE` (manifest maxSdkVersion=32) —
+`READ_MEDIA_AUDIO` tidak pernah dideklarasikan/diminta; tanpa All-files access,
+`std::fs::read_dir` gagal dan `walk_directory_recursive` diam-diam return kosong → daftar
+lagu kosong tanpa error. Perbaikan: manifest + `@TauriPlugin` alias baru
+`media-audio`=`READ_MEDIA_AUDIO`; `storageGranted()` = READ_MEDIA_AUDIO (API≥33) /
+READ_EXTERNAL_STORAGE (≤32); `request_storage_access` memilih alias sesuai SDK; setelah
+grant → auto-rescan; tombol re-request + buka Settings tetap ada (panel diagnostik).
+
+**D-033 — Scan Android = MediaStore batch tunggal.** Satu command Kotlin
+`scan_media_store` (query `MediaStore.Audio.Media.EXTERNAL_CONTENT_URI`, seleksi
+`IS_MUSIC!=0 AND DURATION>5000`, kolom id/judul/artis/album/albumId/durasi/size/mime/
+DATE_MODIFIED/TRACK/YEAR) menghasilkan JSON batch; tiap baris membawa `preParsed`
+(`WalkedAudioFile.preParsed?: ParsedTrack`) sehingga `scanLibraryCore` melewati
+`parseTrack` per-file (`cmd_read_file_chunk` N×k IPC — biaya lambat #1 di desktop tetap
+jalan, Android tidak). Prune lagu lama: bila scan sukses, track `content://` yang tak
+muncul ikut dihapus (`contentScan`). Merge: folder path hasil picker lama tetap diwalk
+lewat `cmd_walk_folders` (bila ada), dedupe per path.
+
+**D-034 — Playback `content://` = fd → registry → protocol `fd/`.** Kotlin
+`open_media_fd` (`ContentResolver.openFileDescriptor(uri,"r").detachFd()`) → Rust
+`cmd_register_media_fd(fd,key,mime)` menyimpan `File::from_raw_fd` di registry LRU (cap 8,
+evict = drop = fd ditutup) → URL `http://cadence-media.localhost/fd/<b64url(key)>`
+(`toTauriMediaUrl` mendeteksi URI content/document, `parse_media_uri` menerima kind `fd`,
+registry melewati allowlist karena fd = capability). Baca range pakai seek+read di dalam
+mutex registry (kloning fd berbagi offset → semua akses terserialisasi). ALAC content:
+`cmd_prepare_alac_playback_fd(fd,fingerprint)` → `decode_alac_to_wav_cached_reader`
+(fingerprint = hash `uri|size|mtime`, probe ALAC dulu seperti versi path). Dilarang
+`File::open("content://…")`.
+
+**D-035 — Thumbnail album lazy (deviasi terkontrol dari huruf misi).** Misi menyarankan
+`cacheDir/covers` + `convertFileSrc` + assetProtocol; dipilih jalur ulang pipeline
+`artworkDir` + protocol `art/` yang sudah ada (allowlisted, CSP sudah mengizinkan
+`cadence-media:`, nol perubahan tauri.conf/CSP) dengan hasil identik: command Kotlin
+`save_album_thumb(album,artist,width,destDir)` → `loadThumbnail` (API≥29) /
+`MediaMetadataRetriever` fallback → JPEG ke `artworkDir/ms-<albumId>-<w>.jpg` → frontend
+`store.setTrackArtwork` (persist, re-scan mempertahankan). Prefetch progresif SETELAH
+scan (konkurensi 3, lewati track dengan custom-cover override), bukan saat scan.
+
+**D-036 — Profil Cargo.** `[profile.dev.package."*"] opt-level = 2` (parse/decode Rust
+tanpa memperlambat iterasi debug app sendiri); `[profile.release] opt-level = "s"` → `3`
+(lto thin + strip + codegen-units 1 dipertahankan — sesuai permintaan misi).
+
+**D-037 — Opsi folder manual SAF.** `pick_saf_tree` (ACTION_OPEN_DOCUMENT_TREE +
+`takePersistableUriPermission`) disimpan sebagai `settings.androidSafTrees` (BUKAN
+`store.folders` — URI tak boleh masuk allowlist/walk path). Walk DocumentsContract
+dalam `scan_media_store` (BFS, kedalaman ≤8, cap 5000 dokumen): dokumen yang cocok
+(DISPLAY_NAME+SIZE) dengan baris MediaStore memakai metadata baris; sisanya di-probe
+`MediaMetadataRetriever` + sniff `alac` untuk m4a. Dedupe per document id.
+
+**D-038 — Panel Diagnostik = Settings → Library, gate debug-build.** Sumber:
+`plugin:cadence|debug_state` (sudah dipakai `debugLogger`) — hanya render pada
+debugBuild/DEV; isi: status izin (+mode/manage), jumlah MediaStore + waktu query/scan ms,
+URI media terakhir + error terakhir + tombol Copy Debug Info + Re-request izin.
+`cargo` tidak tersedia di sandbox → validasi Rust (`cargo check` desktop + Android)
+dipercayakan ke CI workflow yang sama (paths filter menyentuh `src-tauri/**`).

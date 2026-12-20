@@ -31,6 +31,7 @@ import { TRANSLATION_LANGUAGES } from "../lyrics/translationLanguages";
 import { invalidateLyricsResolution } from "../lyrics/useLyrics";
 import { LastFmSettings } from "./LastFmSettings";
 import { LyricsCachePanel } from "./LyricsCachePanel";
+import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { ArtistImagesSettings } from "./ArtistImagesSettings";
 import { NowPlayingAppearance } from "./NowPlayingAppearance";
 import { useOnboarding } from "../../state/onboardingStore";
@@ -788,6 +789,7 @@ export function SettingsView() {
               </ul>
             </details>
           ) : null}
+          <DiagnosticsPanel />
           <p className="muted">
             Database engine: <strong>{info?.dbEngine ?? "…"}</strong> · supported: FLAC, MP3, AAC/M4A, WAV, Ogg
             Vorbis, Opus.

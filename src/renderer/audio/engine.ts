@@ -18,6 +18,7 @@ import type { DynamicMultipliers } from "../../shared/upstream/shaders/gradientS
 import type { EqualizerSettings } from "../../shared/types";
 import { createEqualizerChain, type EqualizerChain } from "./equalizer";
 import { resolvePlaybackSource } from "./playbackSource";
+import { recordDiagnosticsError } from "../app/diagnostics";
 
 export interface AudioEngineEvents {
   time: { position: number; duration: number; buffered: number };
@@ -276,6 +277,14 @@ export class AudioEngine {
   }
 
   private emit<K extends keyof AudioEngineEvents>(event: K, payload: AudioEngineEvents[K]): void {
+    if (event === "error") {
+      // Diagnostics panel (D-038) records every playback failure even with no UI listener.
+      const errorPayload = payload as AudioEngineEvents["error"];
+      recordDiagnosticsError(
+        "engine",
+        `${errorPayload.message}${errorPayload.src ? ` @ ${errorPayload.src}` : ""}`
+      );
+    }
     const set = this.listeners.get(event);
     if (!set) return;
     for (const listener of set) (listener as (payload: AudioEngineEvents[K]) => void)(payload);

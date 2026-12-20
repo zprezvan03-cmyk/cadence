@@ -32,7 +32,13 @@ import type {
 } from "../shared/types";
 import { isPathInside, type PathPlatform } from "../main/media/allowlist";
 import { isAndroid, platformKindFromBootstrap, setRuntimePlatformKind } from "../shared/platform";
-import { toTauriMediaUrl } from "../main/media/protocolHandler";
+import { isContentUri, toTauriMediaUrl } from "../main/media/protocolHandler";
+import {
+  recordDiagnosticsContentSource,
+  recordDiagnosticsError,
+  recordDiagnosticsPermission,
+  recordDiagnosticsScan,
+} from "../renderer/app/diagnostics";
 import { createArtistImageFetch } from "../main/media/imageFetch";
 import { SettingsCore } from "../main/settingsCore";
 import { LyricsCacheCore } from "../main/lyrics/cacheCore";
@@ -67,6 +73,7 @@ import {
   pathJoin,
   readTrackMetadataCore,
   sha1Hex,
+  type ParsedTrack,
 } from "../main/library/metadataCore";
 import {
   scanLibraryCore,
@@ -101,6 +108,33 @@ interface HttpFetchResponse {
   status: number;
   headers: Record<string, string>;
   body: string;
+}
+
+/** One row of the batched Android MediaStore/SAF scan (D-033). */
+interface MediaStoreRow {
+  path: string;
+  size: number;
+  mtimeMs: number;
+  title: string;
+  artist: string;
+  album: string;
+  durationMs: number;
+  mime: string;
+  codec: string;
+  container: string;
+  trackNo: number | null;
+  year: number | null;
+  artworkFile?: string;
+}
+
+interface MediaStoreScanResult {
+  granted: boolean;
+  files: MediaStoreRow[];
+  errors: { path: string; reason: string }[];
+  count: number;
+  mediaStoreCount: number;
+  queryMs: number;
+  totalMs: number;
 }
 
 /** The shape Rust returns from `cmd_history_list` (camelCase keys). Payloads written before
@@ -292,44 +326,63 @@ export interface InstalledTauriBridge {
   dispose: () => void;
 }
 
+/** Permission state as reported by `check_storage_access` (D-032). */
+interface AndroidAccessStatus {
+  granted: boolean;
+  manageGranted?: boolean;
+  sdkInt?: number;
+  mode?: string;
+}
+
 /**
- * Android storage gate: returns true when Cadence may read the shared storage the library
- * scanner walks. API 30+ deep-links to the All-files access settings page (the user toggles
- * and returns), API 29 shows the classic runtime dialog — both paths are awaited through
- * visibility/poll cycles before the folder picker opens.
+ * Android media-read gate: READ_MEDIA_AUDIO on API 33+, READ_EXTERNAL_STORAGE on API ≤ 32.
+ * The runtime dialog resolves through the plugin's permission callback, so the invoke itself
+ * returns the grant result — no settings-page round trip or visibility polling anymore.
  */
-async function ensureAndroidStorageAccess(): Promise<boolean> {
-  const check = async (): Promise<boolean> => {
+async function ensureAndroidMediaAccess(): Promise<boolean> {
+  const check = async (): Promise<AndroidAccessStatus | null> => {
     try {
-      const res = await invoke<{ granted: boolean }>("plugin:cadence|check_storage_access");
-      return res.granted;
+      return await invoke<AndroidAccessStatus>("plugin:cadence|check_storage_access");
     } catch {
-      return false;
+      return null;
     }
   };
-  if (await check()) return true;
-  try {
-    await invoke("plugin:cadence|request_storage_access");
-  } catch {
-    return false;
-  }
-  const deadline = Date.now() + 90_000;
-  while (Date.now() < deadline) {
-    await new Promise<void>(resolve => {
-      const done = () => {
-        document.removeEventListener("visibilitychange", onVis);
-        window.clearTimeout(timer);
-        resolve();
-      };
-      const onVis = () => {
-        if (document.visibilityState === "visible") done();
-      };
-      const timer = window.setTimeout(done, 2_000);
-      document.addEventListener("visibilitychange", onVis);
+  const record = (status: AndroidAccessStatus | null) => {
+    if (!status) return;
+    recordDiagnosticsPermission({
+      granted: status.granted,
+      manageGranted: status.manageGranted ?? false,
+      sdkInt: status.sdkInt ?? 0,
+      mode: status.mode ?? "legacy",
     });
-    if (document.visibilityState === "visible" && (await check())) return true;
+  };
+  let status = await check();
+  record(status);
+  if (status?.granted) return true;
+  try {
+    const result = await invoke<AndroidAccessStatus>("plugin:cadence|request_storage_access");
+    record({ ...status, ...result });
+    if (result.granted) return true;
+  } catch {
+    /* fall through to a final check (alias/macro edge cases) */
   }
-  return false;
+  status = await check();
+  record(status);
+  return status?.granted === true;
+}
+
+/** Codec label → MIME fallback when `ContentResolver.getType` cannot classify a source. */
+function mimeForCodec(codec?: string | null): string {
+  const value = (codec ?? "").toLowerCase();
+  if (value.includes("flac")) return "audio/flac";
+  if (value.includes("mp3") || value.includes("mpeg")) return "audio/mpeg";
+  if (value.includes("wav")) return "audio/wav";
+  if (value.includes("opus")) return "audio/opus";
+  if (value.includes("ogg") || value.includes("vorbis")) return "audio/ogg";
+  if (value.includes("webm")) return "audio/webm";
+  if (value.includes("alac") || value.includes("m4a") || value.includes("mp4")) return "audio/mp4";
+  if (value.includes("aac")) return "audio/aac";
+  return "audio/mpeg";
 }
 
 export async function installTauriBridge(): Promise<InstalledTauriBridge> {
@@ -646,6 +699,159 @@ export async function installTauriBridge(): Promise<InstalledTauriBridge> {
     scan: currentScan,
   });
 
+  /** Maps one MediaStore/SAF row into the walk shape with its metadata already attached. */
+  const walkedFromMediaRow = (row: MediaStoreRow): WalkedAudioFile => {
+    const parsed: ParsedTrack = {
+      path: row.path,
+      title: row.title,
+      artist: row.artist,
+      albumArtist: row.artist,
+      album: row.album,
+      genre: "",
+      year: row.year ?? null,
+      trackNo: row.trackNo ?? null,
+      discNo: null,
+      // MediaStore reports milliseconds; the library stores seconds with two decimals.
+      duration: Math.round(row.durationMs / 10) / 100,
+      bitrate: null,
+      sampleRate: null,
+      channels: null,
+      codec: row.codec,
+      container: row.container,
+      fileSize: row.size,
+      mtimeMs: row.mtimeMs,
+      artworkFile: row.artworkFile ?? null,
+      animatedArtPath: null,
+      mvPath: null,
+      embeddedLyrics: null,
+      hasSidecarLyrics: false,
+      playable: true,
+      replayGainTrackDb: null,
+      replayGainAlbumDb: null,
+      replayGainTrackPeak: null,
+      replayGainAlbumPeak: null,
+    };
+    return {
+      path: row.path,
+      size: row.size,
+      mtimeMs: row.mtimeMs,
+      hasSidecarLyrics: false,
+      animatedArtPath: null,
+      mvPath: null,
+      preParsed: parsed,
+    };
+  };
+
+  /**
+   * Android scan (D-033): one batched MediaStore/SAF invoke carries every row's metadata
+   * (no per-file chunk IPC), merged with the legacy path walk for folders the user picked
+   * with all-files access. `contentScan` lets the stale pass prune content tracks only
+   * when MediaStore actually answered.
+   */
+  const androidScan = async (targetFolders: string[]): Promise<WalkResult> => {
+    const files: WalkedAudioFile[] = [];
+    const errors: { path: string; reason: string }[] = [];
+    let contentScan = false;
+    try {
+      const result = await invoke<MediaStoreScanResult>("plugin:cadence|scan_media_store", {
+        safTrees: settings.get().androidSafTrees ?? [],
+        artworkDir: bootstrap.artworkDir,
+      });
+      if (result.granted) {
+        contentScan = true;
+        for (const row of result.files) files.push(walkedFromMediaRow(row));
+        errors.push(...result.errors);
+        recordDiagnosticsScan({
+          count: result.count,
+          mediaStoreCount: result.mediaStoreCount,
+          queryMs: result.queryMs,
+          totalMs: result.totalMs,
+          at: Date.now(),
+        });
+      } else {
+        errors.push({
+          path: "mediastore",
+          reason: "Media read permission is not granted — use Add folder to request it",
+        });
+      }
+    } catch (error) {
+      const message = (error as Error).message || String(error);
+      errors.push({ path: "mediastore", reason: message });
+      recordDiagnosticsError("scan", message);
+    }
+    if (targetFolders.length > 0) {
+      try {
+        const legacy = await invoke<WalkResult>("cmd_walk_folders", { folders: targetFolders });
+        const seen = new Set(files.map(file => file.path));
+        for (const file of legacy.files) {
+          if (!seen.has(file.path)) {
+            seen.add(file.path);
+            files.push(file);
+          }
+        }
+        errors.push(...legacy.errors);
+      } catch (error) {
+        errors.push({
+          path: targetFolders.join(", "),
+          reason: `Folder walk failed: ${(error as Error).message}`,
+        });
+      }
+    }
+    return { files, errors, contentScan };
+  };
+
+  /**
+   * Lazy album thumbnails (D-035): after a scan, resolve covers for tracks that have none
+   * (serially, capped per pass) and persist them as ordinary scanned artwork so later
+   * launches and rescans keep them. Custom user covers are never touched.
+   */
+  let albumArtPrefetchRunning = false;
+  const prefetchAlbumArt = async (): Promise<void> => {
+    if (!isAndroid() || albumArtPrefetchRunning) return;
+    albumArtPrefetchRunning = true;
+    try {
+      const pending = new Map<string, { album: string; artist: string }>();
+      for (const track of store.getTracks()) {
+        if (track.artworkFile || track.metadataOverride?.patch.artworkFile) continue;
+        const key = `${track.album} ${track.artist}`;
+        if (!pending.has(key)) pending.set(key, { album: track.album, artist: track.artist });
+      }
+      let processed = 0;
+      for (const params of pending.values()) {
+        if (processed >= 150) break;
+        processed += 1;
+        try {
+          const res = await invoke<{ fileName?: string }>("plugin:cadence|save_album_thumb", {
+            album: params.album,
+            artist: params.artist,
+            width: 160,
+            destDir: bootstrap.artworkDir,
+          });
+          if (!res.fileName) continue;
+          let changed = false;
+          for (const track of store.getTracks()) {
+            if (
+              track.album === params.album &&
+              track.artist === params.artist &&
+              !track.artworkFile &&
+              !track.metadataOverride?.patch.artworkFile
+            ) {
+              if (store.setScannedArtwork(track.id, res.fileName)) changed = true;
+            }
+          }
+          if (changed) {
+            await flushDbQueue();
+            emitLibraryChanged();
+          }
+        } catch {
+          /* placeholder stays until a later pass */
+        }
+      }
+    } finally {
+      albumArtPrefetchRunning = false;
+    }
+  };
+
   const runFolderScan = (folders: string[], force = false): Promise<LibraryScanResult> => {
     if (activeScanPromise) return activeScanPromise;
     activeScanPromise = scanLibraryCore(
@@ -657,7 +863,7 @@ export async function installTauriBridge(): Promise<InstalledTauriBridge> {
       },
       {
         walkFolders: async targetFolders =>
-          invoke<WalkResult>("cmd_walk_folders", { folders: targetFolders }),
+          isAndroid() ? androidScan(targetFolders) : invoke<WalkResult>("cmd_walk_folders", { folders: targetFolders }),
         parseTrack: file => parseWalkedAudioFile(file),
       }
     )
@@ -665,6 +871,7 @@ export async function installTauriBridge(): Promise<InstalledTauriBridge> {
         await flushDbQueue();
         store.releaseLyrics();
         emitLibraryChanged();
+        void prefetchAlbumArt();
         return result;
       })
       .finally(() => {
@@ -791,22 +998,36 @@ export async function installTauriBridge(): Promise<InstalledTauriBridge> {
       },
 
       async addFolder() {
-        let picked: string | null = null;
         if (isAndroid()) {
-          // Scoped Storage: gate on all-files access (API 30+ opens the system settings page,
-          // API 29 shows the runtime dialog), then open the in-app folder browser which returns
-          // an absolute path for the desktop-identical scanner.
+          // D-032/D-037: grant the media-read permission first (the scan below is the
+          // auto-rescan the grant triggers); once it is already held, this tap opens the
+          // SAF tree picker for a specific folder. Canceling the picker still rescans —
+          // MediaStore is the primary source either way.
           try {
-            const granted = await ensureAndroidStorageAccess();
+            const before = await invoke<AndroidAccessStatus>("plugin:cadence|check_storage_access").catch(
+              () => null
+            );
+            const granted = await ensureAndroidMediaAccess();
             if (!granted) return { canceled: true, folders: store.getFolders() };
-            const res = await invoke<{ path: string }>("plugin:cadence|pick_directory");
-            picked = res.path;
+            if (before?.granted) {
+              try {
+                const picked = await invoke<{ uri: string }>("plugin:cadence|pick_saf_tree");
+                const trees = settings.get().androidSafTrees ?? [];
+                if (picked.uri && !trees.includes(picked.uri)) {
+                  settings.patch({ androidSafTrees: [...trees, picked.uri] });
+                }
+              } catch {
+                /* picker canceled — the MediaStore rescan still runs */
+              }
+            }
+            await flushDbQueue();
+            const result = await runFolderScan(store.getFolders(), false);
+            return { canceled: false, folders: store.getFolders(), result };
           } catch {
             return { canceled: true, folders: store.getFolders() };
           }
-        } else {
-          picked = await invoke<string | null>("cmd_pick_folder");
         }
+        const picked = await invoke<string | null>("cmd_pick_folder");
         if (!picked) {
           return { canceled: true, folders: store.getFolders() };
         }
@@ -1355,8 +1576,47 @@ export async function installTauriBridge(): Promise<InstalledTauriBridge> {
 
     player: {
       async prepareAlacSource(path: string): Promise<string> {
+        if (isContentUri(path)) {
+          // content:// ALAC: hand the descriptor straight to the Rust decoder (D-034).
+          const { fd } = await invoke<{ fd: number }>("plugin:cadence|open_media_fd", { uri: path });
+          try {
+            const decodedPath = await invoke<string>("cmd_prepare_alac_playback_fd", {
+              fd,
+              fingerprint: path,
+            });
+            recordDiagnosticsContentSource(path);
+            return toTauriMediaUrl(decodedPath, "file", pathPlatform);
+          } catch (error) {
+            recordDiagnosticsError("content-alac", `${path}: ${(error as Error).message}`);
+            throw error;
+          }
+        }
         const decodedPath = await invoke<string>("cmd_prepare_alac_playback", { sourcePath: path });
         return toTauriMediaUrl(decodedPath, "file", pathPlatform);
+      },
+
+      /**
+       * Registers a `content://` descriptor with the Rust media protocol and returns the
+       * `fd/` stream URL (D-034). The host-provided MIME (or the codec hint) becomes the
+       * response Content-Type; re-registering the same key swaps descriptors safely.
+       */
+      async openContentSource(path: string, codec?: string | null): Promise<string> {
+        if (!isContentUri(path)) return toTauriMediaUrl(path, "file", pathPlatform);
+        const opened = await invoke<{ fd: number; mime?: string }>("plugin:cadence|open_media_fd", {
+          uri: path,
+        });
+        try {
+          await invoke("cmd_register_media_fd", {
+            fd: opened.fd,
+            key: path,
+            mime: opened.mime || mimeForCodec(codec),
+          });
+        } catch (error) {
+          recordDiagnosticsError("content-register", `${path}: ${(error as Error).message}`);
+          throw error;
+        }
+        recordDiagnosticsContentSource(path);
+        return toTauriMediaUrl(path, "file", pathPlatform);
       },
 
       async reportState(state: PlayerSnapshot): Promise<void> {

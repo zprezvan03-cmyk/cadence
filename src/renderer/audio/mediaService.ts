@@ -12,6 +12,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isAndroid } from "../../shared/platform";
 import { parseMediaUrl } from "../../main/media/protocolHandler";
 import { activateDebugLogger } from "../app/debugLogger";
+import { setDiagnosticsDebugBuild } from "../app/diagnostics";
 import { currentQueueEntry, usePlayer } from "../state/playerStore";
 import { useUi } from "../state/uiStore";
 
@@ -179,9 +180,14 @@ export function startAndroidMediaSync(): void {
   installBackHandler();
 
   // Debug logger: only a debuggable APK (ApplicationInfo.FLAG_DEBUGGABLE) activates it, so
-  // release builds keep zero logging overhead and no floating panel.
+  // release builds keep zero logging overhead and no floating panel. The same flag gates the
+  // Settings → Library diagnostics panel (D-038).
   void invoke("plugin:cadence|debug_state")
-    .then(result => activateDebugLogger(Boolean((result as { debugBuild?: boolean }).debugBuild)))
+    .then(result => {
+      const debugBuild = Boolean((result as { debugBuild?: boolean }).debugBuild);
+      activateDebugLogger(debugBuild);
+      setDiagnosticsDebugBuild(debugBuild);
+    })
     .catch(() => activateDebugLogger(false));
 
   usePlayer.subscribe(() => {

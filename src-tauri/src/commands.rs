@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
+#[cfg(unix)]
+use std::os::fd::FromRawFd;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::ipc::{InvokeBody, Response as IpcResponse};
@@ -18,6 +21,7 @@ use tokio::sync::oneshot;
 
 use crate::allowlist::MediaAllowlist;
 use crate::db::{DbMutation, DbSnapshot, HistoryCursor, LibraryDb, TrackIntelligenceRow};
+use crate::protocol::MediaFdRegistry;
 
 const MAX_CHUNK_READ_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SIDECAR_TEXT_BYTES: u64 = 2 * 1024 * 1024;
@@ -50,6 +54,8 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     pub active_http_aborts: Mutex<HashMap<String, oneshot::Sender<()>>>,
     pub pending_open_files: Mutex<Vec<String>>,
+    /// Registered `content://` descriptors for Android playback (D-034).
+    pub media_fds: Arc<MediaFdRegistry>,
 }
 
 #[derive(Serialize)]
@@ -910,6 +916,73 @@ pub async fn cmd_prepare_alac_playback(
         let decoded = crate::alac::decode_alac_to_wav_cached(&source, &cache_dir)?;
         allowlist.add_file(&decoded);
         Ok(decoded.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Registers a Kotlin-detached `content://` descriptor for `cadence-media://fd/…` streaming
+/// (D-034). `key` is the content URI; `mime` becomes the response `Content-Type`.
+#[tauri::command]
+pub fn cmd_register_media_fd(fd: i32, key: String, mime: String, state: State<'_, AppState>) -> Result<(), String> {
+    if fd < 0 {
+        return Err("Invalid media file descriptor".to_string());
+    }
+    if key.is_empty() || key.len() > 4096 || !key.is_ascii() {
+        #[cfg(unix)]
+        unsafe {
+            // Reject after taking ownership so the descriptor never leaks.
+            drop(File::from_raw_fd(fd));
+        }
+        #[cfg(not(unix))]
+        let _ = fd;
+        return Err("Invalid media source key".to_string());
+    }
+    let mime = if mime.is_empty() || mime.len() > 128 || !mime.is_ascii() {
+        "application/octet-stream".to_string()
+    } else {
+        mime
+    };
+    state.media_fds.insert(key, fd, mime);
+    Ok(())
+}
+
+/// ALAC preparation for a `content://` source (D-034): takes ownership of the descriptor,
+/// decodes through the shared cache, and closes the fd when done (success or failure).
+/// `fingerprint` is the content URI; the decoder folds in the descriptor's own size/mtime
+/// so a replaced file misses the cache.
+#[tauri::command]
+pub async fn cmd_prepare_alac_playback_fd(
+    fd: i32,
+    fingerprint: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    if fd < 0 || fingerprint.is_empty() || fingerprint.len() > 4096 || !fingerprint.is_ascii() {
+        #[cfg(unix)]
+        unsafe {
+            drop(File::from_raw_fd(fd));
+        }
+        #[cfg(not(unix))]
+        let _ = fd;
+        return Err("Invalid ALAC source descriptor".to_string());
+    }
+    let cache_dir = state.alac_cache_dir.clone();
+    let allowlist = Arc::clone(&state.allowlist);
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(unix)]
+        {
+            // SAFETY: ownership transfers from the renderer's detachFd exactly once; every
+            // return path drops the File (closing the fd).
+            let source = unsafe { File::from_raw_fd(fd) };
+            let decoded = crate::alac::decode_alac_to_wav_cached_reader(source, &fingerprint, &cache_dir)?;
+            allowlist.add_file(&decoded);
+            Ok(decoded.to_string_lossy().into_owned())
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (fd, fingerprint);
+            Err("content:// playback is Android-only".to_string())
+        }
     })
     .await
     .map_err(|error| error.to_string())?

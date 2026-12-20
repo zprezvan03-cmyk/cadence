@@ -46,6 +46,15 @@ fn open_alac_format(
         hint.with_extension(extension);
     }
 
+    open_alac_format_from_stream(stream, hint)
+}
+
+/// Probe shared by the path and file-descriptor entry points: format detection runs on the
+/// magic bytes, so a `content://` source without an extension still resolves.
+fn open_alac_format_from_stream(
+    stream: MediaSourceStream,
+    hint: Hint,
+) -> Result<(Box<dyn FormatReader>, u32, CodecParameters), String> {
     let probed = symphonia::default::get_probe()
         .format(
             &hint,
@@ -142,6 +151,99 @@ pub fn decode_alac_to_wav_cached(source: &Path, cache_dir: &Path) -> Result<Path
 
     debug_assert!(decoded.frames > 0);
     Ok(cached)
+}
+
+/// File-descriptor variant of [decode_alac_to_wav_cached] for `content://` playback (D-034).
+/// The cache key is a caller-supplied string (the content URI) instead of a path, with the
+/// descriptor's own size/mtime folded in so a replaced file misses the cache. As in the path
+/// variant the ALAC probe runs before any cache hit, so AAC sources never receive a stale WAV.
+pub fn decode_alac_to_wav_cached_reader(
+    input: File,
+    key: &str,
+    cache_dir: &Path,
+) -> Result<PathBuf, String> {
+    let before = input
+        .metadata()
+        .map_err(|error| format!("Could not stat ALAC source: {error}"))?;
+    if !before.is_file() {
+        return Err("The ALAC source is not a regular file.".to_string());
+    }
+    // Shares the file description with `input`; only metadata is read through it (fstat never
+    // moves the shared offset), which lets us re-stat after the decode like the path variant.
+    let guard = input
+        .try_clone()
+        .map_err(|error| format!("Could not reopen ALAC source: {error}"))?;
+
+    let stream = MediaSourceStream::new(Box::new(input), Default::default());
+    let (format, track_id, codec_params) = open_alac_format_from_stream(stream, Hint::new())?;
+
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    metadata_fingerprint(&before).hash(&mut hasher);
+    let fingerprint = hasher.finish();
+
+    fs::create_dir_all(cache_dir)
+        .map_err(|error| format!("Could not create the ALAC cache: {error}"))?;
+    let cached = cache_dir.join(format!("alac-{fingerprint:016x}.wav"));
+
+    if cached.is_file() {
+        return Ok(cached);
+    }
+
+    let temp_id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    let temporary = cache_dir.join(format!(
+        ".alac-{fingerprint:016x}-{}-{temp_id}.tmp.wav",
+        std::process::id()
+    ));
+
+    let decoded = match decode_format_to_wav(format, track_id, codec_params, &temporary) {
+        Ok(info) => info,
+        Err(error) => {
+            let _ = fs::remove_file(&temporary);
+            return Err(error);
+        }
+    };
+
+    let after = guard.metadata().map_err(|error| {
+        let _ = fs::remove_file(&temporary);
+        format!("Could not restat ALAC source: {error}")
+    })?;
+    if metadata_fingerprint(&after) != metadata_fingerprint(&before) {
+        let _ = fs::remove_file(&temporary);
+        return Err("The ALAC source changed while it was being decoded; try again.".to_string());
+    }
+
+    // Another request may have produced the same cache entry concurrently.
+    if cached.is_file() {
+        let _ = fs::remove_file(&temporary);
+        return Ok(cached);
+    }
+
+    if let Err(error) = fs::rename(&temporary, &cached) {
+        if cached.is_file() {
+            let _ = fs::remove_file(&temporary);
+            return Ok(cached);
+        }
+        let _ = fs::remove_file(&temporary);
+        return Err(format!("Could not store decoded ALAC audio: {error}"));
+    }
+
+    debug_assert!(decoded.frames > 0);
+    Ok(cached)
+}
+
+/// Size + modification time of a source; shared by both cache-key derivations.
+fn metadata_fingerprint(metadata: &fs::Metadata) -> u64 {
+    let modified_nanos = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let mut hasher = DefaultHasher::new();
+    metadata.len().hash(&mut hasher);
+    modified_nanos.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn source_fingerprint(source: &Path, metadata: &fs::Metadata) -> u64 {

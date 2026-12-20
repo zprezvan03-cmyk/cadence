@@ -115,6 +115,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     sessionKey: "",
     username: "",
   },
+  androidSafTrees: [],
 };
 
 type AnyRecord = Record<string, unknown>;
@@ -294,6 +295,13 @@ function normalizeSettings(settings: AppSettings, rawProfiles: unknown = setting
   // The Data API catalog was removed from the product. Drop the legacy section (including any
   // stored API key) instead of carrying an unused credential in the active settings schema.
   delete (settings as unknown as AnyRecord).youtubeCatalog;
+  // SAF trees (Android only): keep only well-formed content URIs so a hand-edited or
+  // older-version settings file can never feed garbage into the scanner.
+  settings.androidSafTrees = Array.isArray(settings.androidSafTrees)
+    ? settings.androidSafTrees.filter(
+        (uri): uri is string => typeof uri === "string" && uri.startsWith("content://")
+      )
+    : [];
   return settings;
 }
 

@@ -265,6 +265,7 @@ pub fn run() {
             };
             protocol::handle_async_media_protocol(
                 Arc::clone(&state.allowlist),
+                Arc::clone(&state.media_fds),
                 request,
                 responder,
             );
@@ -317,6 +318,7 @@ pub fn run() {
                 http_client,
                 active_http_aborts: Mutex::new(HashMap::new()),
                 pending_open_files: Mutex::new(initial_files),
+                media_fds: Arc::new(protocol::MediaFdRegistry::new()),
             });
 
             #[cfg(not(target_os = "android"))]
@@ -357,6 +359,8 @@ pub fn run() {
             commands::cmd_read_file_chunk,
             commands::cmd_save_artwork,
             commands::cmd_prepare_alac_playback,
+            commands::cmd_prepare_alac_playback_fd,
+            commands::cmd_register_media_fd,
             commands::cmd_read_sidecar_text,
             commands::cmd_list_directory,
             commands::cmd_write_sidecar_lrc,

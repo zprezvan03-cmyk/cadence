@@ -212,6 +212,7 @@ function harnessAppSettings(lyrics?: Partial<LyricsSettings>): AppSettings {
       refreshAfterDays: 30,
     },
     home: { featuredSeed: null, featuredSeedDay: null },
+    androidSafTrees: [],
     advanced: { showLogs: false },
     general: { onboardingCompleted: true, onboardingStep: 0 },
     scrobbling: { enabled: false, apiKey: "", apiSecret: "", sessionKey: "", username: "" },

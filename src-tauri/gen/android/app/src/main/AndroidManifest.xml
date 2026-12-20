@@ -2,13 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Storage (D-009): all-files access keeps the desktop-identical path-based library
-         scanner working under Scoped Storage; READ_EXTERNAL_STORAGE covers API 29 with
-         requestLegacyExternalStorage below. -->
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- Storage (D-032): READ_MEDIA_AUDIO is the MediaStore read permission on API 33+;
+         READ_EXTERNAL_STORAGE covers API 29–32 with requestLegacyExternalStorage below;
+         MANAGE_EXTERNAL_STORAGE only backs the optional legacy path-based folder browser. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <!-- Media playback: notification shade / lock-screen controls + process survival. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

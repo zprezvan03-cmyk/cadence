@@ -28,11 +28,23 @@ export interface WalkedAudioFile {
   hasSidecarLyrics: boolean;
   animatedArtPath: string | null;
   mvPath: string | null;
+  /**
+   * Metadata delivered by the Android MediaStore batch scan (D-033). When present the
+   * scanner skips the per-file `parseTrack` IPC entirely — `content://` sources cannot be
+   * read through `cmd_read_file_chunk` anyway.
+   */
+  preParsed?: ParsedTrack;
 }
 
 export interface WalkResult {
   files: WalkedAudioFile[];
   errors: { path: string; reason: string }[];
+  /**
+   * True when the Android MediaStore half of the scan succeeded; lets the stale pass prune
+   * `content://` tracks that MediaStore no longer reports (a denied scan must never wipe
+   * the library).
+   */
+  contentScan?: boolean;
 }
 
 export interface ScannerHostIo {
@@ -114,7 +126,7 @@ export async function scanLibraryCore(
           continue;
         }
 
-        const parsed = await io.parseTrack(file, store.artworkDirectory);
+        const parsed = file.preParsed ?? (await io.parseTrack(file, store.artworkDirectory));
         const result = store.upsertTrack({
           ...parsed,
           hasEmbeddedLyrics: parsed.embeddedLyrics !== null,
@@ -147,11 +159,15 @@ export async function scanLibraryCore(
   emit();
 
   const stale = new Set<string>();
+  const pruneContentTracks = walked.contentScan === true;
   for (const track of store.getTracks()) {
     const trackedUnderScannedFolder = options.folders.some(
       folder => track.path !== folder && isPathInside(folder, track.path)
     );
-    if (!trackedUnderScannedFolder) continue;
+    // content:// tracks belong to no filesystem folder: they are stale only when this scan
+    // actually read MediaStore (D-033).
+    const trackedAsContent = pruneContentTracks && track.path.startsWith("content://");
+    if (!trackedUnderScannedFolder && !trackedAsContent) continue;
     if (!seenPaths.has(track.path)) stale.add(track.path);
   }
   const removed = store.removeTracks(stale);

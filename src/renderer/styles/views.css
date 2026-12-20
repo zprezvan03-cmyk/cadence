@@ -1624,6 +1624,29 @@
   margin-bottom: 16px;
 }
 
+/* Debug-only diagnostics panel (D-038): Settings → Library. */
+.diagnostics-grid {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 6px 14px;
+  margin: 12px 0;
+  font-size: 12.5px;
+}
+
+.diagnostics-grid dt {
+  color: var(--text-faint);
+}
+
+.diagnostics-grid dd {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.diagnostics-break {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
 .about-links button {
   padding: 9px 14px;
   border-radius: 999px;

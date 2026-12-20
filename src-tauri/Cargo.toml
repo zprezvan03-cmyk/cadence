@@ -53,11 +53,17 @@ windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_Graphics_Dwm"
 [patch.crates-io]
 symphonia-format-isomp4 = { path = "../vendor/symphonia-format-isomp4" }
 
+# Perf (D-036): dependency crates (symphonia tag/codec parsing, base64, hashing) compile at
+# -O2 in debug builds too, while the app's own crate keeps debug-friendly -O0 iteration.
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.release]
 panic = "abort"
 codegen-units = 1
 # Thin LTO keeps release link times (and CI wall time) bounded while preserving most of the
 # size win of full LTO on the arm64-v8a APK; desktop release builds stay healthy with it.
 lto = "thin"
-opt-level = "s"
+# Mission spec: release optimizes for speed (-O3); strip removes symbols from the APK.
+opt-level = 3
 strip = true
